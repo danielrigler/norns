@@ -224,6 +224,7 @@ class StereoCompressor_dsp : public dsp {
         float fSlow5 = std::exp((0.0f - (fConst2 / fSlow2)));
         float fSlow6 = std::exp((0.0f - (fConst2 / float(fVslider4))));
         float fSlow7 = float(fVslider5);
+        float fThresh = std::pow(10.0f, (0.0500000007f * fSlow7));
         for (int i = 0; (i < count); i = (i + 1)) {
             float fTemp0 = float(input1[i]);
             float fTemp1 = float(input0[i]);
@@ -231,8 +232,8 @@ class StereoCompressor_dsp : public dsp {
             float fTemp3 = ((fRec1[1] > fTemp2) ? fSlow6 : fSlow5);
             fRec2[0] = ((fTemp3 * fRec2[1]) + ((1.0f - fTemp3) * fTemp2));
             fRec1[0] = fRec2[0];
-            fRec0[0] = ((fSlow3 * fRec0[1]) + (fSlow4 * std::max(((20.0f * std::log10(fRec1[0])) - fSlow7), 0.0f)));
-            float fTemp4 = std::pow(10.0f, (0.0500000007f * fRec0[0]));
+            fRec0[0] = ((fSlow3 * fRec0[1]) + ((fRec1[0] > fThresh) ? (fSlow4 * ((20.0f * std::log10(fRec1[0])) - fSlow7)) : 0.0f));
+            float fTemp4 = (fRec0[0] > -1e-6f) ? 1.0f : std::exp(0.115129255f * fRec0[0]);
             output0[i] = FAUSTFLOAT((fSlow1 * (fTemp4 * fTemp1)));
             output1[i] = FAUSTFLOAT((fSlow1 * (fTemp4 * fTemp0)));
             fRec2[1] = fRec2[0];
