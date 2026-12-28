@@ -1184,6 +1184,9 @@ int _screen_export_png(lua_State *l) {
 int _screen_export_screenshot(lua_State *l) {
     lua_check_num_args(1);
     const char *s = luaL_checkstring(l, 1);
+    screen_event_current_point();
+    screen_results_wait();
+    screen_results_free();
     screen_export_screenshot(s);
     lua_settop(l, 0);
     return 0;
@@ -1370,7 +1373,7 @@ _image_t *_image_check(lua_State *l, int arg) {
 int _image_free(lua_State *l) {
     _image_t *i = _image_check(l, 1);
     // fprintf(stderr, "_image_free(%p): begin\n", i);
-    screen_surface_free(i->surface);
+    screen_event_surface_free(i->surface);
     if (i->context != NULL) {
         screen_event_context_get_current();
         screen_results_wait();

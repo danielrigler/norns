@@ -10,10 +10,13 @@
 
 #define SCREEN_Q_SIZE 16384
 #define SCREEN_Q_MASK (SCREEN_Q_SIZE - 1)
+#define SCREEN_Q_WAKE 64
+#define SCREEN_BATCH_SIZE 64
 
 static struct screen_event_data screen_q[SCREEN_Q_SIZE];
 static int screen_q_wr = 0;
 static int screen_q_rd = 0;
+static bool screen_q_ready = false;
 
 static void *screen_event_loop(void *);
 
@@ -57,8 +60,29 @@ static void screen_event_data_move(struct screen_event_data *dst, struct screen_
     screen_event_data_init(src);
 }
 
+static bool screen_event_flushes(int type) {
+    switch (type) {
+    case SCREEN_EVENT_UPDATE:
+    case SCREEN_EVENT_TEXT_EXTENTS:
+    case SCREEN_EVENT_CURRENT_POINT:
+    case SCREEN_EVENT_PEEK:
+    case SCREEN_EVENT_SURFACE_GET_EXTENTS:
+    case SCREEN_EVENT_CONTEXT_NEW:
+    case SCREEN_EVENT_CONTEXT_GET_CURRENT:
+    case SCREEN_EVENT_EXPORT_PNG:
+    case SCREEN_EVENT_GAMMA:
+    case SCREEN_EVENT_BRIGHTNESS:
+    case SCREEN_EVENT_CONTRAST:
+    case SCREEN_EVENT_INVERT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // call from any thread; locks Q (blocking)
 void screen_event_data_push(struct screen_event_data *src) {
+    bool wake = screen_event_flushes(src->type);
     pthread_mutex_lock(&screen_q_lock);
     struct screen_event_data *dst = &(screen_q[screen_q_wr]);
     screen_event_data_move(dst, src);
@@ -68,8 +92,13 @@ void screen_event_data_push(struct screen_event_data *src) {
         // TODO: post some kind of error to lua?
         fprintf(stderr, "warning: screen event Q full! \n");
         screen_events_emergency_clear();
+        wake = true;
     }
-    pthread_cond_signal(&screen_q_nonempty);
+    wake = wake || ((screen_q_wr - screen_q_rd) & SCREEN_Q_MASK) >= SCREEN_Q_WAKE;
+    if (wake && !screen_q_ready) {
+        screen_q_ready = true;
+        pthread_cond_signal(&screen_q_nonempty);
+    }
     pthread_mutex_unlock(&screen_q_lock);
 }
 
@@ -82,17 +111,21 @@ void screen_event_data_pop(struct screen_event_data *dst) {
 
 void *screen_event_loop(void *x) {
     (void)x;
-    struct screen_event_data ev;
-    screen_event_data_init(&ev);
+    static struct screen_event_data batch[SCREEN_BATCH_SIZE];
     while (1) {
+        int n = 0;
         pthread_mutex_lock(&screen_q_lock);
-        while (screen_q_rd == screen_q_wr) {
+        while (!screen_q_ready) {
             pthread_cond_wait(&screen_q_nonempty, &screen_q_lock);
         }
-        assert(screen_q_rd != screen_q_wr);
-        screen_event_data_pop(&ev);
+        while (n < SCREEN_BATCH_SIZE && screen_q_rd != screen_q_wr) {
+            screen_event_data_pop(&batch[n++]);
+        }
+        screen_q_ready = screen_q_rd != screen_q_wr;
         pthread_mutex_unlock(&screen_q_lock);
-        handle_screen_event(&ev);
+        for (int i = 0; i < n; ++i) {
+            handle_screen_event(&batch[i]);
+        }
     }
 }
 
