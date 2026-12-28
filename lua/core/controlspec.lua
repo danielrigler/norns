@@ -109,18 +109,20 @@ end
 -- @tparam number value the incoming value
 -- @treturn number the transformed value
 function ControlSpec:map(value)
-  local clamped = util.clamp(value, 0, 1)
-  return util.round(self.warp.map(self, clamped), self.step)
+  if value < 0 then value = 0 elseif value >= 1 then value = 1 end
+  local mapped = self.warp.map(self, value)
+  if self.step == 0 then return mapped end
+  return util.round(mapped, self.step)
 end
 
 --- untransform a transformed value into its original value
 -- @tparam number value a previously transformed value
 -- @treturn number the reverse-transformed value
 function ControlSpec:unmap(value)
-  local cliplo = self:cliplo()
-  local cliphi = self:cliphi()
-  local absrange = math.abs(self:range())
+  local cliplo, cliphi = self.minval, self.maxval
+  if cliplo > cliphi then cliplo, cliphi = cliphi, cliplo end
   if self.wrap then
+    local absrange = cliphi - cliplo
     while value > cliphi do
       value = value - absrange
     end

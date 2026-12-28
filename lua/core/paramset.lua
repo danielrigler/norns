@@ -483,13 +483,9 @@ end
 -- get param object at index; useful for meta-programming tasks like changing a param once it's been created.
 -- @param index
 function ParamSet:lookup_param(index)
-  if type(index) == "string" and self.lookup[index] then
-    return self.params[self.lookup[index]]
-  elseif self.params[index] then
-    return self.params[index]
-  else
-    error("invalid paramset index: "..index)
-  end
+  local param = self.params[type(index) == "string" and self.lookup[index] or index]
+  if param then return param end
+  error("invalid paramset index: "..index)
 end
 
 --- write to disk.

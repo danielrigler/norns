@@ -3,6 +3,8 @@
 
 util = {}
 
+local floor = math.floor
+
 --- db to amp.
 -- @tparam number db
 -- @treturn number amp
@@ -114,7 +116,9 @@ end
 -- @tparam number max maximum
 -- @treturn number clamped value
 util.clamp = function(n, min, max)
-  return math.min(max,(math.max(n,min)))
+  if n < min then n = min end
+  if n < max then return n end
+  return max
 end
 
 -- linlin, linexp, explin, expexp ripped from SC source code
@@ -195,7 +199,8 @@ function util.round(number, quant)
   if quant == 0 then
     return number
   else
-    return math.floor(number/(quant or 1) + 0.5) * (quant or 1)
+    quant = quant or 1
+    return floor(number/quant + 0.5) * quant
   end
 end
 
