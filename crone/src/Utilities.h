@@ -219,6 +219,14 @@ class LogRamp {
     float getTarget() {
         return x0;
     }
+
+    bool steady() const {
+        return smooth1pole(x0, y0, b) == y0;
+    }
+
+    float value() const {
+        return y0;
+    }
 };
 
 // a smoother with separate rise and fall times
