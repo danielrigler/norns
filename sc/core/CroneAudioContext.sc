@@ -92,7 +92,7 @@ CroneAudioContext {
 		
 
 		pitch_in_s = Array.fill(2, { |i|
-			Synth.new(\pitch,
+			Synth.newPaused(\pitch,
 				[\in, in_b[i].index, \out, pitch_in_b[i].index],
 				ig, \addAfter
 			);
@@ -186,6 +186,10 @@ CroneAudioContext {
 			var pitch, clar;
 			#pitch, clar = this.pitch_in_b[1].getnSynchronous(2);
 			if(clar > 0, { pitch }, {-1});
+		});
+
+		[\pitch_in_l, \pitch_in_r].do({ arg name, i;
+			CronePollRegistry.getPollFromName(name).synth = pitch_in_s[i];
 		});
 	}
 }
