@@ -1,6 +1,7 @@
 #include "ssd1322.h"
 
 #include <string.h>
+#include <time.h>
 
 #include "event_types.h"
 #include "events.h"
@@ -15,6 +16,7 @@ static struct gpiod_chip *gpio_0;
 static struct gpiod_line *gpio_dc;
 static struct gpiod_line *gpio_reset;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t surface_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t ssd1322_pthread_t;
 
 #define SPIDEV_BUFFER_LEN SSD1322_PIXEL_WIDTH *SSD1322_PIXEL_HEIGHT * sizeof(uint8_t)
@@ -103,18 +105,21 @@ fail:
 #define write_command(x) \
     (ssd1322_write_command(x, 0, 0))
 
+static int64_t now_ns() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
 static void *ssd1322_thread_run(void *p) {
     (void)p;
 
-    static struct timespec ts = {
-        .tv_sec = 0,
-        .tv_nsec = 16666666, // 60Hz
-    };
+    const int64_t period = 1000000000 / 60;
+    int64_t next = now_ns();
 
     while (spidev_buffer) {
         if (display_dirty) {
             ssd1322_refresh();
-            display_dirty = false;
         }
 
         // If this event happens right before ssd1322_refresh(),
@@ -122,7 +127,15 @@ static void *ssd1322_thread_run(void *p) {
         // at a weird sync point with the hardware refresh.
         event_post(event_data_new(EVENT_SCREEN_REFRESH));
 
-        clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
+        const int64_t now = now_ns();
+        next += period;
+        if (next < now) {
+            next = now;
+        }
+        struct timespec ts;
+        ts.tv_sec = next / 1000000000;
+        ts.tv_nsec = next % 1000000000;
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
     }
 
     return NULL;
@@ -222,9 +235,7 @@ void ssd1322_deinit() {
 }
 
 void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_color) {
-    pthread_mutex_lock(&lock);
-
-    should_translate_color = surface_may_have_color;
+    pthread_mutex_lock(&surface_lock);
 
     if (surface_buffer != NULL && surface_pointer != NULL) {
         const uint32_t surface_w = cairo_image_surface_get_width(surface_pointer);
@@ -236,18 +247,18 @@ void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_colo
             goto early_return;
         }
 
-        memcpy(
-            (uint8_t *)surface_buffer,
-            (uint8_t *)cairo_image_surface_get_data(surface_pointer),
-            SURFACE_BUFFER_LEN);
+        const uint8_t *data = cairo_image_surface_get_data(surface_pointer);
+        if (should_turn_on || should_translate_color != surface_may_have_color || memcmp(surface_buffer, data, SURFACE_BUFFER_LEN) != 0) {
+            memcpy(surface_buffer, data, SURFACE_BUFFER_LEN);
+            should_translate_color = surface_may_have_color;
+            display_dirty = true;
+        }
     } else {
         fprintf(stderr, "%s: surface_buffer (%p) surface_pointer (%p)\n", __func__, surface_buffer, surface_pointer);
     }
 
-    display_dirty = true;
-
 early_return:
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&surface_lock);
 }
 
 void ssd1322_refresh() {
@@ -263,16 +274,7 @@ void ssd1322_refresh() {
         return;
     }
 
-    write_command_with_data(SSD1322_SET_COLUMN_ADDRESS, 28, 91);
-    write_command_with_data(SSD1322_SET_ROW_ADDRESS, 0, 63);
-    write_command(SSD1322_WRITE_RAM_COMMAND);
-
-    if (should_turn_on) {
-        write_command(SSD1322_SET_DISPLAY_ON);
-        should_turn_on = 0;
-    }
-
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&surface_lock);
 
     // Use ARM's NEON vector instrinsics to do some efficient processing.
     // In both cases below, vsri (Vector Shift Right and Insert) is being
@@ -304,6 +306,19 @@ void ssd1322_refresh() {
         }
     }
 
+    display_dirty = false;
+    pthread_mutex_unlock(&surface_lock);
+
+    write_command_with_data(SSD1322_SET_COLUMN_ADDRESS, 28, 91);
+    write_command_with_data(SSD1322_SET_ROW_ADDRESS, 0, 63);
+    write_command(SSD1322_WRITE_RAM_COMMAND);
+
+    if (should_turn_on) {
+        write_command(SSD1322_SET_DISPLAY_ON);
+        should_turn_on = 0;
+    }
+
+    pthread_mutex_lock(&lock);
     gpiod_line_set_value(gpio_dc, 1);
 
     const uint32_t spidev_bufsize = 8192; // Max is defined in /boot/config.txt
