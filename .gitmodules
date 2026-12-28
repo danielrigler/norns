@@ -9,7 +9,7 @@
 	url = https://github.com/rollbear/trompeloeil.git
 [submodule "crone/softcut"]
 	path = crone/softcut
-	url = https://github.com/monome/softcut-lib.git
+	url = https://github.com/danielrigler/softcut-lib.git
 [submodule "third-party/lua-cjson"]
 	path = third-party/lua-cjson
 	url = https://github.com/mpx/lua-cjson.git
