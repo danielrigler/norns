@@ -1,15 +1,17 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "events.h"
 #include "hardware/input.h"
 #include "hardware/io.h"
+
+#define ENC_GLITCH_US 500
 
 typedef struct _input_gpio_priv {
     int fd;
@@ -145,29 +147,21 @@ void *enc_gpio_poll(void *data) {
     int rd;
     unsigned int i;
     struct input_event event[64];
-    int dir[3] = {1, 1, 1};
-    clock_t now[3];
-    clock_t prev[3];
-    clock_t diff;
-    prev[0] = prev[1] = prev[2] = clock();
+    int64_t prev = 0;
 
     while (1) {
         rd = read(priv->base.fd, event, sizeof(struct input_event) * 64);
         if (rd < (int)sizeof(struct input_event)) {
             fprintf(stderr, "ERROR (enc) read error\n");
+            continue;
         }
 
         for (i = 0; i < rd / sizeof(struct input_event); i++) {
             if (event[i].type) { // make sure it's not EV_SYN == 0
-                now[i] = clock();
-                diff = now[i] - prev[i];
-                // fprintf(stderr, "%d\t%d\t%lu\n", n, event[i].value, diff);
-                prev[i] = now[i];
-                if (diff > 100) { // filter out glitches
-                    if (dir[i] != event[i].value &&
-                        diff > 500) { // only reverse direction if there is reasonable settling time
-                        dir[i] = event[i].value;
-                    }
+                const int64_t now = (int64_t)event[i].input_event_sec * 1000000 + event[i].input_event_usec;
+                const int64_t diff = now - prev;
+                prev = now;
+                if (diff < 0 || diff > ENC_GLITCH_US) { // filter out glitches
                     union event_data *ev = event_data_new(EVENT_ENC);
                     ev->enc.n = priv->index;
                     ev->enc.delta = event[i].value;
