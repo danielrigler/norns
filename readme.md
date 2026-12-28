@@ -1,3 +1,40 @@
+# norns, performance fork
+
+unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), modified by Daniel Rigler since december 2026. based on v3.0.2. for the official version and for support, use the original.
+
+**what is different**
+- softcut, mixer, reverb and compressor use less cpu
+- screen refresh is a steady 60 Hz, drawing causes far fewer thread switches
+- faster param lookups in lua
+- supercollider pitch trackers run only when polled
+- fast encoder turns no longer lose steps
+
+each change is a separate commit: [see them here](https://github.com/danielrigler/norns/compare/main...perf)
+
+**install on norns**
+```
+cd ~
+git clone --recursive -b perf https://github.com/danielrigler/norns.git norns-perf
+cd norns-perf
+./waf configure --release && ./waf build --release -j2
+./build/norns/norns --check
+cd ~ && mv norns norns-stock && mv norns-perf norns
+sudo reboot
+```
+to go back, swap the two folders again. a system update from the norns menu replaces this version with the official one.
+
+**follow a new norns version** (v3.0.3 as an example)
+```
+git switch perf
+git fetch https://github.com/monome/norns.git tag v3.0.3
+git merge v3.0.3
+git push
+```
+
+the reverb is a rewrite of the zita_rev1 reverb from the faust libraries that norns uses. same license as norns, [GPLv3](LICENSE.txt).
+
+---
+
 # norns
 _changes. travels. is open to possibilities._
 
