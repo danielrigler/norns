@@ -32,6 +32,7 @@ static pthread_t clock_scheduler_tick_thread;
 static volatile bool clock_scheduler_thread_stop = false;
 
 static clock_scheduler_event_t clock_scheduler_events[NUM_CLOCK_SCHEDULER_EVENTS];
+static int clock_scheduler_num_events = 0;
 static pthread_mutex_t clock_scheduler_events_lock;
 
 static void clock_scheduler_post_clock_resume_event(int thread_id, double value) {
@@ -64,7 +65,7 @@ double clock_scheduler_test_next_clock_beat(double clock_beat, double sync_beat,
 static clock_scheduler_event_t *clock_scheduler_find_event(int thread_id) {
     int result = -1;
 
-    for (int i = 0; i < NUM_CLOCK_SCHEDULER_EVENTS; i++) {
+    for (int i = 0; i < clock_scheduler_num_events; i++) {
         if (clock_scheduler_events[i].thread_id == thread_id) {
             result = i;
             break;
@@ -75,6 +76,10 @@ static clock_scheduler_event_t *clock_scheduler_find_event(int thread_id) {
         if (clock_scheduler_events[i].thread_id == -1 && result < 0) {
             result = i;
         }
+    }
+
+    if (result < 0 && clock_scheduler_num_events < NUM_CLOCK_SCHEDULER_EVENTS) {
+        result = clock_scheduler_num_events++;
     }
 
     if (result > -1) {
@@ -99,7 +104,7 @@ static void *clock_scheduler_tick_thread_run(void *p) {
         clock_time = clock_get_system_time();
         clock_beat = clock_get_beats();
 
-        for (int i = 0; i < NUM_CLOCK_SCHEDULER_EVENTS; i++) {
+        for (int i = 0; i < clock_scheduler_num_events; i++) {
             event = &clock_scheduler_events[i];
 
             if (event->ready) {
@@ -131,6 +136,7 @@ void clock_scheduler_init() {
         clock_scheduler_events[i].ready = false;
         clock_scheduler_events[i].thread_id = -1;
     }
+    clock_scheduler_num_events = 0;
 
     clock_scheduler_start();
 }
@@ -215,7 +221,7 @@ bool clock_scheduler_schedule_sleep(int thread_id, double seconds) {
 void clock_scheduler_clear(int thread_id) {
     pthread_mutex_lock(&clock_scheduler_events_lock);
 
-    for (int i = 0; i < NUM_CLOCK_SCHEDULER_EVENTS; i++) {
+    for (int i = 0; i < clock_scheduler_num_events; i++) {
         if (clock_scheduler_events[i].thread_id == thread_id) {
             clock_scheduler_events[i].ready = false;
             clock_scheduler_events[i].thread_id = -1;
@@ -232,6 +238,7 @@ void clock_scheduler_clear_all() {
         clock_scheduler_events[i].ready = false;
         clock_scheduler_events[i].thread_id = -1;
     }
+    clock_scheduler_num_events = 0;
 
     pthread_mutex_unlock(&clock_scheduler_events_lock);
 }
@@ -243,7 +250,7 @@ void clock_scheduler_reschedule_sync_events() {
 
     double clock_beat = clock_get_beats();
 
-    for (int i = 0; i < NUM_CLOCK_SCHEDULER_EVENTS; i++) {
+    for (int i = 0; i < clock_scheduler_num_events; i++) {
         event = &clock_scheduler_events[i];
 
         if (event->ready && event->type == CLOCK_SCHEDULER_EVENT_SYNC) {
@@ -259,7 +266,7 @@ void clock_scheduler_reset_sync_events() {
 
     pthread_mutex_lock(&clock_scheduler_events_lock);
 
-    for (int i = 0; i < NUM_CLOCK_SCHEDULER_EVENTS; i++) {
+    for (int i = 0; i < clock_scheduler_num_events; i++) {
         event = &clock_scheduler_events[i];
 
         if (event->ready && event->type == CLOCK_SCHEDULER_EVENT_SYNC) {
