@@ -14,6 +14,7 @@ unofficial, experimental fork of [monome/norns](https://github.com/monome/norns)
 - faster params, the script list appears at once
 - far fewer wakeups while idle
 - no startup sound, shorter fade after the boot animation
+- a restart no longer gets stuck on "restarting."
 
 each change is a separate commit: [see them here](https://github.com/danielrigler/norns/compare/main...perf)
 
@@ -31,6 +32,7 @@ cd ~
 git clone --recursive -b perf https://github.com/danielrigler/norns.git norns-perf
 cd norns-perf
 ./waf configure --release && ./waf build --release -j2
+sudo cp -r image/config/etc/systemd/logind.conf.d /etc/systemd/
 ./build/norns/norns --check && cd ~ && mv -T norns norns-stock && mv -T norns-perf norns && sudo reboot
 ```
 to go back to the original:
