@@ -25,6 +25,7 @@
 #include "hardware/io.h"
 #include "hardware/screen.h"
 #include "hardware/screen/ssd1322.h"
+#include "hardware/screen_cache.h"
 #include "screen.h"
 #include "screen_results.h"
 
@@ -74,53 +75,55 @@ static cairo_t *cr;
 static cairo_t *cr_primary;
 static bool surface_may_have_color = false;
 
-typedef struct {
-    double x, y, w, h;
-    int x0, y0, x1, y1;
-} screen_rect_t;
-
-static std::vector<screen_rect_t> rects;
-static bool path_open = false;
-static cairo_pattern_t *level_patterns[16];
-
 static cairo_font_face_t *ct[NUM_FONTS];
 static FT_Library value;
 static FT_Error status;
 static FT_Face face[NUM_FONTS];
 
 static void init_font_faces(void);
+static void set_aa(cairo_t *c, int s);
 
-static void path_flush(void) {
-    if (rects.empty()) {
-        return;
-    }
-    for (const screen_rect_t &r : rects) {
-        cairo_rectangle(cr, r.x, r.y, r.w, r.h);
-    }
-    rects.clear();
-    path_open = true;
-}
+//---------------------------------------
+//--- drawing on the display
+//
+// settings and paths for the display are collected here. what can be drawn
+// without cairo is written to the pixels, for the rest cairo gets the settings
+// and the path first. contexts of images always use cairo
 
-static bool rect_defer(double x, double y, double w, double h) {
-    if (path_open || cr != cr_primary || !(w > 0 && h > 0 && w < 1e6 && h < 1e6)) {
-        return false;
-    }
-    cairo_matrix_t m;
-    cairo_get_matrix(cr, &m);
-    if (m.xx != 1 || m.yy != 1 || m.xy != 0 || m.yx != 0) {
-        return false;
-    }
-    const double dx = x + m.x0;
-    const double dy = y + m.y0;
-    if (!(fabs(dx) < 1e6 && fabs(dy) < 1e6) || dx != floor(dx) || dy != floor(dy) || w != floor(w) || h != floor(h)) {
-        return false;
-    }
-    const int x0 = (int)dx;
-    const int y0 = (int)dy;
-    rects.push_back({x, y, w, h,
-                     std::max(x0, 0), std::max(y0, 0),
-                     std::min(x0 + (int)w, 128), std::min(y0 + (int)h, 64)});
-    return true;
+using namespace screen_cache;
+
+typedef struct {
+    style_t style;
+    int level;
+    int face;
+    double size;
+    int op;
+    double tx, ty;
+    bool plain; // no rotation or scale
+} settings_t;
+
+static settings_t now;     // as set by the script
+static settings_t applied; // as known by cairo
+static std::vector<settings_t> saved;
+static size_t saved_in_cairo = 0; // number of these that cairo has saved, too
+
+static uint32_t *pixels;
+static bool pixels_drawn = false; // since cairo was used
+static bool cairo_drawn = false;  // since the pixels were written
+
+static std::vector<path_op_t> path;
+static bool path_open = false;     // cairo holds the first part of the path
+static bool path_drawable = false; // more than moves
+static int at_x, at_y;             // end of a path of moves, in 1/256 pixels
+
+static cairo_pattern_t *level_patterns[16];
+static uint32_t level_pixels[16];
+static teacher_t teacher;
+static letters_t letters;
+static shapes_t shapes;
+
+static inline bool on_display(void) {
+    return cr == cr_primary;
 }
 
 static uint32_t color_byte(double v) {
@@ -128,27 +131,234 @@ static uint32_t color_byte(double v) {
     return (i - (i >> 16)) >> 8;
 }
 
-static bool rects_fill(void) {
-    const cairo_operator_t op = cairo_get_operator(cr);
-    double r, g, b, a;
-    if (rects.empty() || cairo_status(cr) != CAIRO_STATUS_SUCCESS ||
-        (op != CAIRO_OPERATOR_OVER && op != CAIRO_OPERATOR_SOURCE) ||
-        cairo_pattern_get_rgba(cairo_get_source(cr), &r, &g, &b, &a) != CAIRO_STATUS_SUCCESS || a != 1) {
-        return false;
-    }
-    const uint32_t pixel = 0xFF000000 | color_byte(r) << 16 | color_byte(g) << 8 | color_byte(b);
-    cairo_surface_flush(surface);
-    uint32_t *data = (uint32_t *)cairo_image_surface_get_data(surface);
-    for (const screen_rect_t &q : rects) {
-        const int w = q.x1 - q.x0;
-        for (int y = q.y0; y < q.y1; ++y) {
-            std::fill_n(data + y * 128 + q.x0, w, pixel);
+static void path_reset(void) {
+    path.clear();
+    path_open = false;
+    path_drawable = false;
+}
+
+static void apply(const settings_t &now) {
+    if (applied.level != now.level) {
+        if (now.level >= 0) {
+            cairo_set_source(cr_primary, level_patterns[now.level]);
+        } else {
+            cairo_set_source_surface(cr_primary, surface, 0, 0);
         }
     }
-    cairo_surface_mark_dirty(surface);
-    rects.clear();
-    cairo_new_path(cr);
+    if (applied.tx != now.tx || applied.ty != now.ty) {
+        cairo_identity_matrix(cr_primary);
+        cairo_translate(cr_primary, now.tx, now.ty);
+    }
+    if (applied.face != now.face) {
+        cairo_set_font_face(cr_primary, ct[now.face]);
+    }
+    if (applied.size != now.size) {
+        cairo_set_font_size(cr_primary, now.size);
+    }
+    if (applied.style.aa != now.style.aa) {
+        set_aa(cr_primary, now.style.aa);
+    }
+    if (applied.style.line_width != now.style.line_width) {
+        cairo_set_line_width(cr_primary, now.style.line_width);
+    }
+    if (applied.style.cap != now.style.cap) {
+        cairo_set_line_cap(cr_primary, (cairo_line_cap_t)now.style.cap);
+    }
+    if (applied.style.join != now.style.join) {
+        cairo_set_line_join(cr_primary, (cairo_line_join_t)now.style.join);
+    }
+    if (applied.style.miter != now.style.miter) {
+        cairo_set_miter_limit(cr_primary, now.style.miter);
+    }
+    if (applied.op != now.op) {
+        cairo_set_operator(cr_primary, (cairo_operator_t)now.op);
+    }
+    applied = now;
+}
+
+// from here on cairo draws
+static void use_cairo(void) {
+    if (!on_display()) {
+        return;
+    }
+    if (pixels_drawn) {
+        cairo_surface_mark_dirty(surface);
+        pixels_drawn = false;
+    }
+    cairo_drawn = true;
+    apply(now);
+    if (!path.empty()) {
+        replay(cr, path);
+        path.clear();
+        path_open = true;
+    }
+}
+
+// from here on the pixels are written
+static uint32_t *use_pixels(void) {
+    if (cairo_drawn) {
+        cairo_surface_flush(surface);
+        cairo_drawn = false;
+    }
+    pixels_drawn = true;
+    return pixels;
+}
+
+static inline bool settled(void) {
+    return !path_open && now.plain && now.level >= 0 && cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+}
+
+// neither infinite, nor nan, nor far outside
+static inline bool sane(double v) {
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    return ((uint32_t)(bits >> 52) & 0x7ff) < 1023 + 16;
+}
+
+// adds to the path. false if it has to go to cairo directly
+static bool keep(const path_op_t &o) {
+    if (!on_display()) {
+        return false;
+    }
+    const bool move = o.type == 'm' || o.type == 'M';
+    if (path_open || path.size() >= 256 || (path.empty() && o.type < 'a') || !sane(o.a[0]) || !sane(o.a[1]) ||
+        !sane(o.a[2]) || !sane(o.a[3]) || !sane(o.a[4]) || !sane(o.a[5])) {
+        use_cairo();
+        path_open = true;
+        path_drawable = path_drawable || !move;
+        return false;
+    }
+    if (!move) {
+        path_drawable = true;
+    } else if (!path_drawable) {
+        if (o.type == 'm') {
+            path.clear();
+            at_x = to_fixed(o.a[0] + now.tx);
+            at_y = to_fixed(o.a[1] + now.ty);
+        } else {
+            at_x += to_fixed(o.a[0]);
+            at_y += to_fixed(o.a[1]);
+        }
+    }
+    path.push_back(o);
     return true;
+}
+
+static bool fill_rects(void) {
+    if (path.empty() || !settled() || (now.op != CAIRO_OPERATOR_OVER && now.op != CAIRO_OPERATOR_SOURCE)) {
+        return false;
+    }
+    for (const path_op_t &o : path) {
+        if (!o.whole && o.type != 'm') {
+            return false;
+        }
+    }
+    const int tx = (int)now.tx, ty = (int)now.ty;
+    const uint32_t color = level_pixels[now.level];
+    uint32_t *data = use_pixels();
+    for (const path_op_t &o : path) {
+        if (o.type != 'r') {
+            continue;
+        }
+        const int x = (int)o.a[0] + tx, y = (int)o.a[1] + ty;
+        const int x0 = std::max(x, 0), x1 = std::min(x + (int)o.a[2], W);
+        const int y0 = std::max(y, 0), y1 = std::min(y + (int)o.a[3], H);
+        if (x0 < x1) {
+            for (int row = y0; row < y1; ++row) {
+                std::fill_n(data + row * W + x0, x1 - x0, color);
+            }
+        }
+    }
+    return true;
+}
+
+static bool draw_shape(bool stroke) {
+    if (now.op != CAIRO_OPERATOR_OVER || !settled()) {
+        return false;
+    }
+    return path.empty() ||
+           shapes.draw(path, stroke, now.style, (int)now.tx, (int)now.ty, teacher, use_pixels(), level_pixels[now.level]);
+}
+
+static void set_text(cairo_t *c) {
+    cairo_set_font_face(c, ct[now.face]);
+    cairo_set_font_size(c, now.size);
+    set_aa(c, now.style.aa);
+}
+
+// draws the text from the current point plus a part of its width
+static bool draw_text(const char *s, double shift) {
+    if (!on_display() || path_drawable || *s == 0 || !settled() || now.op != CAIRO_OPERATOR_OVER) {
+        return false;
+    }
+    int x = (int)now.tx * 256, y = (int)now.ty * 256;
+    if (!path.empty()) {
+        x = at_x;
+        y = at_y;
+    } else if (shift != 0) {
+        return false;
+    }
+    layout_t layout;
+    font_t *font = letters.find(now.face, now.size, now.style.aa, (y & 0xff) << 8 | (x & 0xff));
+    if (!font || !letters.measure(font, s, layout, teacher, set_text)) {
+        return false;
+    }
+    if (shift != 0) {
+        // the width can move the text to another part of a pixel
+        x += to_fixed(layout.width * shift);
+        font = letters.find(now.face, now.size, now.style.aa, (y & 0xff) << 8 | (x & 0xff));
+        if (!font || !letters.measure(font, s, layout, teacher, set_text)) {
+            return false;
+        }
+    }
+    const bool inside = layout.inside(x >> 8, y >> 8);
+    if (font->phase != 0 && !inside) {
+        return false; // cairo places the letters in another way
+    }
+    int &checked = font->checked[inside ? 0 : 1];
+    if (checked < font_t::CHECKS) {
+        if (checked == font_t::NEVER) {
+            return false;
+        }
+        double cx = 0, cy = 0, width = 0;
+        set_text(teacher.cr);
+        const bool same = teacher.same(
+            [&](cairo_t *c) {
+                cairo_text_extents_t e;
+                cairo_text_extents(c, s, &e);
+                width = e.width;
+                cairo_move_to(c, x / 256.0, y / 256.0);
+                cairo_show_text(c, s);
+                cairo_get_current_point(c, &cx, &cy);
+            },
+            [&](uint32_t *data, uint32_t color) { letters_t::draw(font, s, x >> 8, y >> 8, data, color); });
+        if (!same || to_fixed(cx) != x + layout.advance * 256 || to_fixed(cy) != y || !layout.same_width(width)) {
+            checked = font_t::NEVER;
+            return false;
+        }
+        ++checked;
+    }
+    letters_t::draw(font, s, x >> 8, y >> 8, use_pixels(), level_pixels[now.level]);
+    at_x = x + layout.advance * 256;
+    at_y = y;
+    path.clear();
+    path.push_back({'m', false, {at_x / 256.0 - now.tx, at_y / 256.0 - now.ty}});
+    return true;
+}
+
+// a path of nothing but moves is the same as its last move
+static void path_simplify(void) {
+    if (!on_display() || path_drawable || !path_open || !now.plain ||
+        cairo_status(cr) != CAIRO_STATUS_SUCCESS || !cairo_has_current_point(cr)) {
+        return;
+    }
+    double x, y;
+    cairo_get_current_point(cr, &x, &y);
+    cairo_new_path(cr);
+    path_open = false;
+    path.push_back({'m', false, {x, y}});
+    at_x = to_fixed(x + now.tx);
+    at_y = to_fixed(y + now.ty);
 }
 
 //---------------------------------------
@@ -157,6 +367,7 @@ static bool rects_fill(void) {
 void screen_init(void) {
     surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 128, 64);
     cr = cr_primary = cairo_create(surface);
+    pixels = (uint32_t *)cairo_image_surface_get_data(surface);
 
     cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
     cairo_paint(cr);
@@ -176,45 +387,82 @@ void screen_init(void) {
     // config buffer
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     cairo_set_source_surface(cr, surface, 0, 0);
+
+    for (int z = 0; z < 16; ++z) {
+        level_patterns[z] = cairo_pattern_create_rgb(c[z], c[z], c[z]);
+        level_pixels[z] = 0xFF000000 | color_byte(c[z]) * 0x010101;
+    }
+    teacher.init();
+    now = {style_t(), -1, 0, 8.0, CAIRO_OPERATOR_SOURCE, 0, 0, true};
+    applied = now;
 }
 
 //-----------------
 //-- screen commands
 
-void screen_text_right(const char *s) {
-    path_flush();
+static inline bool whole(double v) {
+    return (double)(int)v == v;
+}
+
+// keeps the path where it is while the origin moves
+static void path_move(double tx, double ty) {
+    if (path_open || path_drawable) {
+        use_cairo();
+    } else if (!path.empty()) {
+        path.clear();
+        path.push_back({'m', false, {at_x / 256.0 - tx, at_y / 256.0 - ty}});
+    }
+}
+
+// after cairo has drawn a text
+static void text_drawn(void) {
+    if (on_display()) {
+        path_open = true;
+        path_simplify();
+    }
+}
+
+static void text_shifted(const char *s, double shift) {
+    if (draw_text(s, shift)) {
+        return;
+    }
+    use_cairo();
     cairo_text_extents_t extents;
     cairo_text_extents(cr, s, &extents);
-    cairo_rel_move_to(cr, -extents.width, 0);
+    cairo_rel_move_to(cr, extents.width * shift, 0);
     cairo_show_text(cr, s);
+    text_drawn();
+}
+
+void screen_text_right(const char *s) {
+    text_shifted(s, -1);
 }
 
 void screen_text_center(const char *s) {
-    path_flush();
-    cairo_text_extents_t extents;
-    cairo_text_extents(cr, s, &extents);
-    cairo_rel_move_to(cr, -extents.width * 0.5, 0);
-    cairo_show_text(cr, s);
+    text_shifted(s, -0.5);
 }
 
 void screen_text_trim(char *s, double w) {
-    path_flush();
+    use_cairo();
     cairo_text_extents_t extents;
     int n = strlen(s);
     do {
         s[n--] = '\0';
         cairo_text_extents(cr, s, &extents);
         if (n <= 0) {
+            path_simplify();
             return;
         }
     } while (extents.width > w);
     cairo_show_text(cr, s);
+    text_drawn();
 }
 
 void screen_current_point() {
-    path_flush();
     double x, y;
+    use_cairo();
     cairo_get_current_point(cr, &x, &y);
+    path_simplify();
     union screen_results_data *results = screen_results_data_new(SCREEN_RESULTS_CURRENT_POINT);
     results->current_point.x = x;
     results->current_point.y = y;
@@ -364,6 +612,11 @@ void screen_deinit(void) {
 }
 
 void screen_update(void) {
+    if (pixels_drawn) {
+        cairo_surface_mark_dirty(surface);
+        pixels_drawn = false;
+    }
+    shapes.next_frame();
 
 #ifdef NORNS_DESKTOP
     matron_io_t *io;
@@ -382,35 +635,72 @@ void screen_update(void) {
 }
 
 void screen_save(void) {
-    cairo_save(cr);
+    if (on_display()) {
+        saved.push_back(now);
+    } else {
+        cairo_save(cr);
+    }
 }
 
 void screen_restore(void) {
-    path_flush();
-    cairo_restore(cr);
+    if (!on_display()) {
+        cairo_restore(cr);
+        return;
+    }
+    if (saved.empty()) {
+        return;
+    }
+    const settings_t &last = saved.back();
+    if (saved.size() == saved_in_cairo) {
+        use_cairo();
+        cairo_restore(cr);
+        --saved_in_cairo;
+        applied = last;
+    } else if (last.tx != now.tx || last.ty != now.ty) {
+        path_move(last.tx, last.ty);
+    }
+    now = last;
+    saved.pop_back();
+    path_simplify();
 }
 
 void screen_font_face(int i) {
     if ((i >= 0) && (i < NUM_FONTS)) {
-        cairo_set_font_face(cr, ct[i]);
+        if (on_display()) {
+            now.face = i;
+        } else {
+            cairo_set_font_face(cr, ct[i]);
+        }
     }
 }
 
 void screen_font_size(double z) {
-    cairo_set_font_size(cr, z);
+    if (on_display()) {
+        now.size = z;
+    } else {
+        cairo_set_font_size(cr, z);
+    }
+}
+
+void set_aa(cairo_t *c, int s) {
+    cairo_font_options_t *font_options = cairo_font_options_create();
+    if (s == 0) {
+        cairo_set_antialias(c, CAIRO_ANTIALIAS_NONE);
+        cairo_font_options_set_antialias(font_options, CAIRO_ANTIALIAS_NONE);
+    } else {
+        cairo_set_antialias(c, CAIRO_ANTIALIAS_DEFAULT);
+        cairo_font_options_set_antialias(font_options, CAIRO_ANTIALIAS_GRAY);
+    }
+    cairo_set_font_options(c, font_options);
+    cairo_font_options_destroy(font_options);
 }
 
 void screen_aa(int s) {
-    cairo_font_options_t *font_options = cairo_font_options_create();
-    if (s == 0) {
-        cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
-        cairo_font_options_set_antialias(font_options, CAIRO_ANTIALIAS_NONE);
+    if (on_display()) {
+        now.style.aa = s != 0;
     } else {
-        cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
-        cairo_font_options_set_antialias(font_options, CAIRO_ANTIALIAS_GRAY);
+        set_aa(cr, s);
     }
-    cairo_set_font_options(cr, font_options);
-    cairo_font_options_destroy(font_options);
 }
 
 void screen_brightness(int v) {
@@ -453,120 +743,164 @@ void screen_invert(int inverted) {
 
 void screen_level(int z) {
     z = z < 0 ? 0 : (z > 15 ? 15 : z);
-    if (!level_patterns[z]) {
-        level_patterns[z] = cairo_pattern_create_rgb(c[z], c[z], c[z]);
+    if (on_display()) {
+        now.level = z;
+    } else {
+        cairo_set_source(cr, level_patterns[z]);
     }
-    cairo_set_source(cr, level_patterns[z]);
 }
 
 void screen_line_width(double w) {
-    cairo_set_line_width(cr, w);
+    if (on_display()) {
+        now.style.line_width = w;
+    } else {
+        cairo_set_line_width(cr, w);
+    }
 }
 
 void screen_line_cap(const char *style) {
+    cairo_line_cap_t cap = CAIRO_LINE_CAP_BUTT;
     if (strcmp(style, "round") == 0) {
-        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cap = CAIRO_LINE_CAP_ROUND;
     } else if (strcmp(style, "square") == 0) {
-        cairo_set_line_cap(cr, CAIRO_LINE_CAP_SQUARE);
+        cap = CAIRO_LINE_CAP_SQUARE;
+    }
+    if (on_display()) {
+        now.style.cap = cap;
     } else {
-        cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+        cairo_set_line_cap(cr, cap);
     }
 }
 
 void screen_line_join(const char *style) {
+    cairo_line_join_t join = CAIRO_LINE_JOIN_MITER;
     if (strcmp(style, "round") == 0) {
-        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        join = CAIRO_LINE_JOIN_ROUND;
     } else if (strcmp(style, "bevel") == 0) {
-        cairo_set_line_join(cr, CAIRO_LINE_JOIN_BEVEL);
+        join = CAIRO_LINE_JOIN_BEVEL;
+    }
+    if (on_display()) {
+        now.style.join = join;
     } else {
-        cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+        cairo_set_line_join(cr, join);
     }
 }
 
 void screen_miter_limit(double limit) {
-    cairo_set_miter_limit(cr, limit);
+    if (on_display()) {
+        now.style.miter = limit;
+    } else {
+        cairo_set_miter_limit(cr, limit);
+    }
 }
 
 void screen_move(double x, double y) {
-    path_flush();
-    cairo_move_to(cr, x, y);
+    if (!keep({'m', false, {x, y}})) {
+        cairo_move_to(cr, x, y);
+    }
 }
 
 void screen_line(double x, double y) {
-    path_flush();
-    path_open = true;
-    cairo_line_to(cr, x, y);
+    if (!keep({'l', false, {x, y}})) {
+        cairo_line_to(cr, x, y);
+    }
 }
 
 void screen_line_rel(double x, double y) {
-    path_flush();
-    path_open = true;
-    cairo_rel_line_to(cr, x, y);
+    if (!keep({'L', false, {x, y}})) {
+        cairo_rel_line_to(cr, x, y);
+    }
 }
 
 void screen_move_rel(double x, double y) {
-    path_flush();
-    cairo_rel_move_to(cr, x, y);
+    if (!keep({'M', false, {x, y}})) {
+        cairo_rel_move_to(cr, x, y);
+    }
 }
 
 void screen_curve(double x1, double y1, double x2, double y2, double x3, double y3) {
-    path_flush();
-    path_open = true;
-    cairo_curve_to(cr, x1, y1, x2, y2, x3, y3);
+    if (!keep({'c', false, {x1, y1, x2, y2, x3, y3}})) {
+        cairo_curve_to(cr, x1, y1, x2, y2, x3, y3);
+    }
 }
 
 void screen_curve_rel(double dx1, double dy1, double dx2, double dy2, double dx3, double dy3) {
-    path_flush();
-    path_open = true;
-    cairo_rel_curve_to(cr, dx1, dy1, dx2, dy2, dx3, dy3);
+    if (!keep({'C', false, {dx1, dy1, dx2, dy2, dx3, dy3}})) {
+        cairo_rel_curve_to(cr, dx1, dy1, dx2, dy2, dx3, dy3);
+    }
 }
 
 void screen_arc(double x, double y, double r, double a1, double a2) {
-    path_flush();
-    path_open = true;
-    cairo_arc(cr, x, y, r, a1, a2);
+    if (!keep({'a', false, {x, y, r, a1, a2}})) {
+        cairo_arc(cr, x, y, r, a1, a2);
+    }
 }
 
 void screen_rect(double x, double y, double w, double h) {
-    if (!rect_defer(x, y, w, h)) {
-        path_flush();
+    if (!keep({'r', w > 0 && h > 0 && whole(x) && whole(y) && whole(w) && whole(h), {x, y, w, h}})) {
         cairo_rectangle(cr, x, y, w, h);
-        path_open = true;
     }
 }
 
 void screen_close_path(void) {
-    path_flush();
-    cairo_close_path(cr);
+    if (on_display() && path.empty() && !path_open) {
+        return;
+    }
+    if (!keep({'z', false, {}})) {
+        cairo_close_path(cr);
+    }
 }
 
 void screen_stroke(void) {
-    path_flush();
-    cairo_stroke(cr);
-    path_open = false;
+    if (!on_display()) {
+        cairo_stroke(cr);
+        return;
+    }
+    if (!draw_shape(true)) {
+        use_cairo();
+        cairo_stroke(cr);
+    }
+    path_reset();
 }
 
 void screen_fill(void) {
-    if (!rects_fill()) {
-        path_flush();
+    if (!on_display()) {
+        cairo_fill(cr);
+        return;
+    }
+    if (!fill_rects() && !draw_shape(false)) {
+        use_cairo();
         cairo_fill(cr);
     }
-    path_open = false;
+    path_reset();
 }
 
 void screen_text(const char *s) {
-    path_flush();
-    cairo_show_text(cr, s);
+    if (!draw_text(s, 0)) {
+        use_cairo();
+        cairo_show_text(cr, s);
+        text_drawn();
+    }
 }
 
 void screen_clear(void) {
-    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-    cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    if (on_display()) {
+        if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
+            clear(use_pixels());
+        }
+        now.op = CAIRO_OPERATOR_OVER;
+    } else {
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    }
     surface_may_have_color = false;
 }
 
 void screen_text_extents(const char *s) {
+    if (on_display()) {
+        apply(now);
+    }
     cairo_text_extents_t extents;
     cairo_text_extents(cr, s, &extents);
     union screen_results_data *results = screen_results_data_new(SCREEN_RESULTS_TEXT_EXTENTS);
@@ -580,6 +914,10 @@ void screen_text_extents(const char *s) {
 }
 
 extern void screen_export_png(const char *s) {
+    if (pixels_drawn) {
+        cairo_surface_mark_dirty(surface);
+        pixels_drawn = false;
+    }
     cairo_surface_write_to_png(surface, s);
 }
 
@@ -594,6 +932,7 @@ extern void screen_export_screenshot(const char *s) {
     cairo_set_source_rgb(temp, 0, 0, 0);
     cairo_rectangle(temp, 0, 0, 640, 384);
     cairo_fill(temp);
+    cairo_surface_flush(surface);
     // copy big pixles
     uint32_t *src = (uint32_t *)cairo_image_surface_get_data(surface);
     uint32_t *dst = (uint32_t *)cairo_image_surface_get_data(png);
@@ -634,12 +973,14 @@ void screen_display_png(const char *filename, double x, double y) {
     img_w = cairo_image_surface_get_width(image);
     img_h = cairo_image_surface_get_height(image);
 
-    path_flush();
+    use_cairo();
     cairo_save(cr);
     cairo_set_source_surface(cr, image, x, y);
     cairo_rectangle(cr, x, y, img_w, img_h);
     cairo_fill(cr);
-    path_open = false;
+    if (on_display()) {
+        path_reset();
+    }
     cairo_surface_destroy(image);
     cairo_restore(cr);
 }
@@ -651,8 +992,7 @@ void screen_peek(int x, int y, int w, int h) {
     if (!buf) {
         return;
     }
-    cairo_surface_flush(surface);
-    uint32_t *data = (uint32_t *)cairo_image_surface_get_data(surface);
+    uint32_t *data = use_pixels();
     if (!data) {
         fprintf(stderr, "ERROR: screen_peek: no data\n");
         free(buf);
@@ -677,7 +1017,7 @@ void screen_poke(int x, int y, int w, int h, unsigned char *buf) {
     h = (h <= (64 - y)) ? h : (64 - y);
     // NB: peek/poke do not actually access the CR,
     // but we do want to avoid torn values
-    uint32_t *data = (uint32_t *)cairo_image_surface_get_data(surface);
+    uint32_t *data = use_pixels();
     if (!data) {
         return;
     }
@@ -691,22 +1031,59 @@ void screen_poke(int x, int y, int w, int h, unsigned char *buf) {
             p++;
         }
     }
-    cairo_surface_mark_dirty(surface);
+}
+
+// rotation and parts of pixels are left to cairo
+static void transform(double x, double y, double angle) {
+    use_cairo();
+    if (saved_in_cairo < saved.size()) {
+        for (; saved_in_cairo < saved.size(); ++saved_in_cairo) {
+            apply(saved[saved_in_cairo]);
+            cairo_save(cr);
+        }
+        apply(now);
+    }
+    if (angle != 0) {
+        cairo_rotate(cr, angle);
+    } else {
+        cairo_translate(cr, x, y);
+    }
+    cairo_matrix_t m;
+    cairo_get_matrix(cr, &m);
+    now.tx = m.x0;
+    now.ty = m.y0;
+    now.plain = m.xx == 1 && m.yy == 1 && m.xy == 0 && m.yx == 0 && sane(m.x0) && sane(m.y0) && whole(m.x0) && whole(m.y0);
+    applied = now;
+    path_simplify();
 }
 
 void screen_rotate(double r) {
-    path_flush();
-    cairo_rotate(cr, r);
+    if (on_display()) {
+        transform(0, 0, r);
+    } else {
+        cairo_rotate(cr, r);
+    }
 }
 
 void screen_translate(double x, double y) {
-    path_flush();
-    cairo_translate(cr, x, y);
+    if (!on_display()) {
+        cairo_translate(cr, x, y);
+    } else if (now.plain && sane(x) && sane(y) && whole(x) && whole(y) && sane(now.tx + x) && sane(now.ty + y)) {
+        path_move(now.tx + x, now.ty + y);
+        now.tx += x;
+        now.ty += y;
+    } else {
+        transform(x, y, 0);
+    }
 }
 
 void screen_set_operator(int i) {
-    if (0 <= i && i <= 29) {
-        cairo_set_operator(cr, ops[i]);
+    if (0 <= i && i < NUM_OPS) {
+        if (on_display()) {
+            now.op = ops[i];
+        } else {
+            cairo_set_operator(cr, ops[i]);
+        }
     }
 }
 
@@ -753,12 +1130,14 @@ void screen_surface_display(screen_surface_t *s, double x, double y) {
     int width = cairo_image_surface_get_width(image);
     int height = cairo_image_surface_get_height(image);
 
-    path_flush();
+    use_cairo();
     cairo_save(cr);
     cairo_set_source_surface(cr, image, x, y);
     cairo_rectangle(cr, x, y, width, height);
     cairo_fill(cr);
-    path_open = false;
+    if (on_display()) {
+        path_reset();
+    }
     cairo_restore(cr);
 }
 
@@ -766,12 +1145,14 @@ void screen_surface_display_region(screen_surface_t *s,
                                    double left, double top, double width, double height,
                                    double x, double y) {
     cairo_surface_t *image = (cairo_surface_t *)s;
-    path_flush();
+    use_cairo();
     cairo_save(cr);
     cairo_set_source_surface(cr, image, -left + x, -top + y);
     cairo_rectangle(cr, x, y, width, height);
     cairo_fill(cr);
-    path_open = false;
+    if (on_display()) {
+        path_reset();
+    }
     cairo_restore(cr);
 }
 
@@ -806,9 +1187,6 @@ inline static void _screen_context_set(cairo_t *cr_incoming) {
     if (cr_incoming == cr) {
         return;
     }
-
-    path_flush();
-    path_open = true;
 
     // manage ref count for contexts which aren't the primary context
     if (cr_incoming != cr_primary) {
