@@ -12,7 +12,6 @@ extern "C" {
 extern void w_init(void);
 // stop the VM
 extern void w_deinit(void);
-// collect lua garbage in small steps while there is nothing else to do
 extern void w_collect_garbage(bool (*busy)(void));
 
 // run the startup/post-startup routines

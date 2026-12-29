@@ -9,8 +9,6 @@
 
 #include <lo/lo.h>
 
-// receives messages for a UDP lo_server_thread.
-// the thread of liblo wakes up every 10 ms, this one only when something arrives.
 class OscThread {
   public:
     void start(lo_server_thread st) {

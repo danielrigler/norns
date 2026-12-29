@@ -127,7 +127,6 @@ static void *clock_scheduler_tick_thread_run(void *p) {
     pthread_mutex_lock(&clock_scheduler_events_lock);
 
     while (!clock_scheduler_thread_stop) {
-        // the internal clock reports tempo changes, others drift all the time
         const double max_wait = clock_get_source() == CLOCK_SOURCE_INTERNAL ? CLOCK_SCHEDULER_IDLE_WAIT : CLOCK_SCHEDULER_MAX_WAIT;
         double wait = CLOCK_SCHEDULER_IDLE_WAIT;
         bool idle = true;

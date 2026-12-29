@@ -67,7 +67,6 @@ m.init = function()
     m.favorites = {}
     tabutil.save(m.favorites, paths.favorites)
   end
-  -- show the last known list at once, then refresh it
   if last_results then build_list(last_results) end
   -- weird command, but it is fast, recursive, skips hidden dirs, and sorts
   norns.system_cmd('find ~/dust/code/ -mindepth 2 ' ..

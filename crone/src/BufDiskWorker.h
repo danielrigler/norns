@@ -97,7 +97,6 @@ class BufDiskWorker {
     // returns index to be used in work requests
     static int registerBuffer(float *data, size_t frames);
 
-    // flags for the parts of a buffer that need clearing, see softcut/Types.h
     static uint8_t *dirtyFlags(size_t idx) {
         return bufs[idx].dirty.data();
     }

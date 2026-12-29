@@ -23,12 +23,11 @@ static struct clock_link_shared_data_t {
     bool start_stop_sync;
     bool transport_start;
     bool transport_stop;
-    int steps; // left to do while link is off
+    int steps;
     pthread_mutex_t lock;
     pthread_cond_t wake;
 } clock_link_shared_data;
 
-// call with the lock held after changing shared data
 static void clock_link_changed() {
     clock_link_shared_data.steps = CLOCK_LINK_SETTLE_STEPS;
     pthread_cond_signal(&clock_link_shared_data.wake);
@@ -100,7 +99,6 @@ static void *clock_link_run(void *p) {
     state = abl_link_create_session_state();
 
     while (true) {
-        // sleep while link is off and nothing was requested
         pthread_mutex_lock(&clock_link_shared_data.lock);
         while (!clock_link_shared_data.enabled && clock_link_shared_data.steps == 0) {
             pthread_cond_wait(&clock_link_shared_data.wake, &clock_link_shared_data.lock);

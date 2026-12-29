@@ -25,13 +25,9 @@ static struct screen_event_data screen_q[SCREEN_Q_SIZE];
 static int screen_q_wr = 0;
 static int screen_q_rd = 0;
 static bool screen_q_ready = false;
-// the next slot to fill and the number of filled slots that the screen thread
-// does not know about yet. only used by the lua thread
 static int screen_q_next = 0;
 static int screen_q_unpublished = 0;
 
-// text settings after all queued events. text sizes are only remembered
-// while these are known: on the main surface and without rotation
 struct text_state {
     int face = -1;
     int aa = -1;
@@ -111,7 +107,6 @@ static bool screen_event_flushes(int type) {
     }
 }
 
-// call from the lua thread. locks Q (blocking) once per batch
 void screen_event_data_push(struct screen_event_data *src) {
     const bool flush = screen_event_flushes(src->type);
     screen_event_data_move(&screen_q[screen_q_next], src);

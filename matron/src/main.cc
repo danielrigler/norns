@@ -61,7 +61,6 @@ void matron_cleanup(void) {
 int matron_main(int argc, char **argv) {
     args_parse(argc, argv);
 
-    // wake timers on time. inherited by the threads created below
     prctl(PR_SET_TIMERSLACK, 1);
 
     print_version();

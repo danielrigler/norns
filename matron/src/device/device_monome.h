@@ -28,7 +28,7 @@ struct dev_monome {
     int quads;
     int quad_xoff[4];
     int quad_yoff[4];
-    uint8_t sent[4][64]; // led data last transmitted by quad
+    uint8_t sent[4][64];
     bool sent_valid[4];
 };
 

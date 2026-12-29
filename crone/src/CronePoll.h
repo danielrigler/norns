@@ -76,12 +76,10 @@ class Poll {
         return !shouldStop;
     }
 
-    // wake up a poll with period 0. can be called from the audio thread
     void trigger() {
         sem_post(&sem);
     }
 
-    // a period of 0 means the poll runs only when triggered
     void setPeriod(int ms) {
         period = ms;
     }

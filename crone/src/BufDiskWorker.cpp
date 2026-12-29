@@ -330,8 +330,6 @@ void BufDiskWorker::copyLoop(float *dst, const float *src,
     }
 }
 
-// read a file front to back, one call to `write` per frame.
-// past the end of the file, zeros fill up the last block
 template <typename Write>
 static void readFrames(SndfileHandle &file, size_t frSrc, size_t frDur, Write &&write) {
     constexpr size_t blockFrames = 1024;
