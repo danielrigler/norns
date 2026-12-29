@@ -1,16 +1,42 @@
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include "crone_main.h"
+#include "jack_client.h"
 #include "matron_main.h"
 
 #include "sidecar.h"
+
+static int term_fd;
+
+static void on_term(int) {
+    signal(SIGPIPE, SIG_IGN);
+    alarm(2);
+    eventfd_write(term_fd, 1);
+}
+
+static void *close_on_term(void *) {
+    eventfd_t value;
+    eventfd_read(term_fd, &value);
+    crone_close_audio();
+    jack_client_deinit();
+    _exit(0);
+}
+
+static void init_term_handler() {
+    pthread_t tid;
+    term_fd = eventfd(0, EFD_CLOEXEC);
+    pthread_create(&tid, NULL, close_on_term, NULL);
+    signal(SIGTERM, on_term);
+}
 
 int main(int argc, char **argv) {
     // update.sh gates the final reboot on this. exiting 0 before any
@@ -60,6 +86,7 @@ int main(int argc, char **argv) {
         sidecar_client_init();
 
         crone_main();
+        init_term_handler();
         matron_main(argc, argv);
 
         matron_cleanup();

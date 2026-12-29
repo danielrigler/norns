@@ -93,6 +93,10 @@ bool sidecar_client_detach_async(const char *cmd, const char *unit, void *ctx, s
     return true;
 }
 
+bool sidecar_client_detach_urgent(const char *cmd, const char *unit, void *ctx, sidecar_done_cb_t on_done) {
+    return sidecar_client_detach_async(cmd, unit, ctx, on_done);
+}
+
 void sidecar_client_cmd(const char *cmd, uint32_t timeout_ms, void *ctx, sidecar_chunk_cb_t on_chunk, sidecar_done_cb_t on_done) {
     capture_cmd(cmd);
     g_last_timeout_ms = timeout_ms;

@@ -104,8 +104,7 @@ void *watch_time(void *x) {
             count = 0;
             int res;
             fprintf(stderr, "watcher: restarting norns services...\n");
-            res = system("nohup systemctl restart norns-sclang > /dev/null");
-            res |= system("nohup systemctl restart norns-main > /dev/null");
+            res = system("nohup systemctl restart norns-jack norns-sclang norns-main > /dev/null");
             fprintf(stderr, "result: %d\n", res);
         }
         sleep(WATCH_TIME);

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <atomic>
 #include <errno.h>
 #include <grp.h>
 #include <pthread.h>
@@ -36,6 +37,7 @@ static const char *quit_cmd = "__quit__";
 #define SIDECAR_CMD_MAX_OUTPUT_BYTES (1024 * 1024)
 // how long a dying command gets to run its cleanup traps before SIGKILL
 #define SIDECAR_CMD_TERM_GRACE_MS 2000
+#define SIDECAR_URGENT_WAIT_MS 3000
 
 #ifdef NORNS_TEST
 // request allocators, tests point them at failing versions to hit the OOM paths
@@ -483,6 +485,7 @@ static pthread_t client_thread;
 static struct client_state cs;
 static pthread_mutex_t run_cmd_lock = PTHREAD_MUTEX_INITIALIZER;
 static union request *quit_request = NULL;
+static std::atomic<bool> detach_started{false};
 
 static void client_apply_timeouts() {
     nng_socket_set_ms(cs.sock, NNG_OPT_SENDTIMEO, SIDECAR_CLIENT_SENDTIMEO_MS);
@@ -639,6 +642,7 @@ static void handle_request(union request *req) {
         free(req->cmd.cmd);
         break;
     case REQUEST_DETACH:
+        detach_started = true;
         detach_transaction(req->detach.cmd, req->detach.unit, req->detach.ctx, req->detach.on_done);
         free(req->detach.cmd);
         free(req->detach.unit);
@@ -768,5 +772,23 @@ bool sidecar_client_detach_async(const char *cmd, const char *unit, void *ctx, s
     req->detach.ctx = ctx;
     req->detach.on_done = on_done;
     request_post(req);
+    return true;
+}
+
+bool sidecar_client_detach_urgent(const char *cmd, const char *unit, void *ctx, sidecar_done_cb_t on_done) {
+    detach_started = false;
+    if (!sidecar_client_detach_async(cmd, unit, ctx, on_done)) {
+        return false;
+    }
+    for (int waited = 0; !detach_started && waited < SIDECAR_URGENT_WAIT_MS; waited += 50) {
+        usleep(50000);
+    }
+    if (!detach_started) {
+        fprintf(stderr, "sidecar: stopping the running command\n");
+        nng_msg *req = frame_build_detach(0, unit, cmd);
+        if (req != NULL) {
+            frame_send(cs.sock, req);
+        }
+    }
     return true;
 }

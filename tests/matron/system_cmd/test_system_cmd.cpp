@@ -445,7 +445,7 @@ TEST_CASE("system_action: reset maps to the service restart command and unit") {
     system_cmd_stubs_reset();
     REQUIRE(system_action("reset", 32));
     REQUIRE(g_last_cmd != nullptr);
-    CHECK(std::strcmp(g_last_cmd, "sudo systemctl restart norns-sclang.service norns-main.service") == 0);
+    CHECK(std::strcmp(g_last_cmd, "sudo systemctl restart norns-jack.service norns-sclang.service norns-main.service") == 0);
     REQUIRE(g_last_unit != nullptr);
     CHECK(std::strcmp(g_last_unit, "norns-reset") == 0);
 }

@@ -144,7 +144,7 @@ typedef struct {
 
 static const system_action_t system_actions[] = {
     {"shutdown", "sleep 0.5; sudo shutdown now", "norns-shutdown"},
-    {"reset", "sudo systemctl restart norns-sclang.service norns-main.service", "norns-reset"},
+    {"reset", "sudo systemctl restart norns-jack.service norns-sclang.service norns-main.service", "norns-reset"},
     {"update", NULL, "norns-update"},
 };
 
@@ -200,7 +200,7 @@ bool system_action(const char *action, int cb_ref) {
             continue;
         }
         if (a->cmd != NULL) {
-            return system_cmd_detached(a->cmd, a->unit, cb_ref);
+            return sidecar_client_detach_urgent(a->cmd, a->unit, (void *)(intptr_t)cb_ref, post_launch_done);
         }
         char cmd[512];
         build_update_cmd(cmd, sizeof(cmd));

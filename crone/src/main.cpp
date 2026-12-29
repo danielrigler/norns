@@ -32,6 +32,11 @@ void crone_cleanup() {
     std::cout << "goodbye" << std::endl;
 }
 
+void crone_close_audio() {
+    m->cleanup();
+    sc->cleanup();
+}
+
 int crone_main() {
     using namespace crone;
     using std::cout;

@@ -50,6 +50,10 @@ bool sidecar_client_cmd_async(const char *cmd, uint32_t timeout_ms, void *ctx, s
 // returns false when the request could not be allocated
 bool sidecar_client_detach_async(const char *cmd, const char *unit, void *ctx, sidecar_done_cb_t on_done);
 
+// same as above, but a command that is still running can only hold it up for
+// a few seconds, after that the command is stopped. blocks until launched
+bool sidecar_client_detach_urgent(const char *cmd, const char *unit, void *ctx, sidecar_done_cb_t on_done);
+
 #ifdef NORNS_TEST
 extern void *(*sidecar_test_calloc)(size_t, size_t);
 extern char *(*sidecar_test_strdup)(const char *);

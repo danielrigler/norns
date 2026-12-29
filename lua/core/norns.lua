@@ -192,16 +192,28 @@ local function report_launch_failure(what, on_fail)
   end
 end
 
---- shutdown
-norns.shutdown = function()
-  hook.system_pre_shutdown()
-  print("SLEEP")
-  --TODO fade out screen then run the shutdown script
+local function try_each(...)
+  for _, f in ipairs({...}) do
+    local ok, err = pcall(f)
+    if not ok then print(err) end
+  end
+end
+
+local function save_state()
   norns.state.clean_shutdown = true
   norns.state.save()
-  pcall(cleanup)
+end
+
+local function mute()
   audio.level_dac(0)
   audio.headphone_gain(0)
+end
+
+--- shutdown
+norns.shutdown = function()
+  print("SLEEP")
+  --TODO fade out screen then run the shutdown script
+  try_each(hook.system_pre_shutdown, save_state, cleanup or norns.none, mute)
   _norns.system_action("shutdown", report_launch_failure("shutdown"))
 end
 
@@ -246,14 +258,8 @@ end
 
 -- restart device
 _norns.restart = function()
-  hook.system_pre_shutdown()
   print("RESTARTING")
-  norns.script.clear()
-  norns.state.clean_shutdown = true
-  norns.state.save()
-  pcall(cleanup)
-  audio.level_dac(0)
-  audio.headphone_gain(0)
+  try_each(hook.system_pre_shutdown, norns.script.clear, save_state, mute)
   _norns.reset()
 end
 
