@@ -264,7 +264,7 @@ function tab.readonly(params)
   end
 
   local mt = {
-    __index = proxy_index,
+    __index = params.expose == nil and t or proxy_index,
     __newindex = proxy_newindex,
     __pairs = proxy_pairs,
     __ipairs = proxy_ipairs,

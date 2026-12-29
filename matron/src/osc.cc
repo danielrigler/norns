@@ -11,6 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+
+#include <arpa/inet.h>
 #include <dns_sd.h>
 #include <lo/lo.h>
 
@@ -50,8 +53,43 @@ void osc_deinit(void) {
     lo_address_free(crone_addr);
 }
 
-void osc_send(const char *host, const char *port, const char *path, lo_message msg) {
+// destinations given as numbers are kept, with their socket
+static lo_address known_address(const char *host, const char *port) {
+    static struct {
+        std::string host, port;
+        lo_address address;
+    } known[8];
+    static unsigned int next = 0;
+
+    for (auto &k : known) {
+        if (k.address && k.port == port && k.host == host) {
+            return k.address;
+        }
+    }
+    struct in_addr number;
+    if (inet_pton(AF_INET, host, &number) != 1) {
+        return NULL;
+    }
     lo_address address = lo_address_new(host, port);
+    if (address) {
+        auto &k = known[next++ % 8];
+        if (k.address) {
+            lo_address_free(k.address);
+        }
+        k.host = host;
+        k.port = port;
+        k.address = address;
+    }
+    return address;
+}
+
+void osc_send(const char *host, const char *port, const char *path, lo_message msg) {
+    lo_address address = known_address(host, port);
+    if (address) {
+        lo_send_message(address, path, msg);
+        return;
+    }
+    address = lo_address_new(host, port);
     if (!address) {
         fprintf(stderr, "failed to create lo_address\n");
         return;

@@ -15,7 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <arpa/inet.h>
 #include <lo/lo.h>
+#include <sys/socket.h>
 
 #include "args.h"
 #include "events.h"
@@ -249,14 +251,16 @@ void o_free_engine() {
     lo_send(ext_addr, "/engine/free", "");
 }
 
-void o_send_command(const char *name, lo_message msg) {
-    char *path;
-    // FIXME: better not to allocate here
-    size_t len = sizeof(char) * (strlen(name) + 10);
-    path = (char *)malloc(len);
-    sprintf(path, "/command/%s", name);
-    lo_send_message(ext_addr, path, msg);
-    free(path);
+void o_send_packet(const char *data, size_t size) {
+    static int fd = -1;
+    static struct sockaddr_in addr;
+    if (fd < 0) {
+        fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(atoi(args_ext_port()));
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
+    sendto(fd, data, size, 0, (const struct sockaddr *)&addr, sizeof(addr));
 }
 
 extern "C" void o_send(const char *name, lo_message msg) {

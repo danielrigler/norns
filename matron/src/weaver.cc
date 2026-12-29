@@ -10,7 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+
 // linux / posix
+#include <arpa/inet.h>
 #include <glob.h>
 #include <pthread.h>
 #include <sys/time.h>
@@ -1982,69 +1985,74 @@ int _free_engine(lua_State *l) {
 }
 
 int _send_command(lua_State *l) {
-    int nargs = lua_gettop(l);
+    // an osc message, written as it is sent
+    static std::string packet;
+    const auto pad = [] { packet.append(4 - packet.size() % 4, '\0'); };
+    const auto add = [](const void *value) {
+        uint32_t bits;
+        memcpy(&bits, value, sizeof(bits));
+        bits = htonl(bits);
+        packet.append((const char *)&bits, sizeof(bits));
+    };
+
+    const int nargs = lua_gettop(l);
     if (nargs < 1) {
         return luaL_error(l, "wrong number of arguments");
     }
-
-    char *cmd = NULL;
-    char *fmt = NULL;
 
     int idx = (int)luaL_checkinteger(l, 1) - 1; // 1-base to 0-base
     // FIXME: this isn't really safe.
     // to make it safe would mean locks, which is bad.
     // might be better to put name/fmt on stack from lua on every call
-    cmd = o_get_commands()[idx].name;
-    fmt = o_get_commands()[idx].format;
+    const char *cmd = o_get_commands()[idx].name;
+    const char *fmt = o_get_commands()[idx].format;
+    if ((cmd == NULL) || (fmt == NULL)) {
+        return luaL_error(l, "null format/command string");
+    }
 
-    // FIXME: refactor this, should go in oracle!
-    lo_message msg = lo_message_new();
+    packet = "/command/";
+    packet += cmd;
+    pad();
+    packet += ',';
+    for (int i = 2; i <= nargs && fmt[i - 2] != '\0'; i++) {
+        const char type = fmt[i - 2];
+        if (type == 's' || type == 'i' || type == 'f') {
+            packet += type;
+        }
+    }
+    pad();
 
-    const char *s;
-    int d;
-    double f;
-
-    for (int i = 2; i <= nargs; i++) {
+    for (int i = 2; i <= nargs && fmt[i - 2] != '\0'; i++) {
         switch (fmt[i - 2]) {
         case 's':
-            if (lua_isstring(l, i)) {
-                s = lua_tostring(l, i);
-                lo_message_add_string(msg, s);
-            } else {
-                lo_message_free(msg);
+            if (!lua_isstring(l, i)) {
                 return luaL_error(l, "failed string type check");
             }
+            packet += lua_tostring(l, i);
+            pad();
             break;
-        case 'i':
-            if (lua_isnumber(l, i)) {
-                d = (int)lua_tonumber(l, i);
-                lo_message_add_int32(msg, d);
-            } else {
-                lo_message_free(msg);
+        case 'i': {
+            if (!lua_isnumber(l, i)) {
                 return luaL_error(l, "failed int type check");
             }
+            const int32_t d = (int)lua_tonumber(l, i);
+            add(&d);
             break;
-        case 'f':
-            if (lua_isnumber(l, i)) {
-                f = lua_tonumber(l, i);
-                lo_message_add_float(msg, (float)f);
-            } else {
-                lo_message_free(msg);
+        }
+        case 'f': {
+            if (!lua_isnumber(l, i)) {
                 return luaL_error(l, "failed double type check");
             }
+            const float f = (float)lua_tonumber(l, i);
+            add(&f);
             break;
+        }
         default:
             break;
         } /* switch */
     }
 
-    if ((cmd == NULL) || (fmt == NULL)) {
-        lo_message_free(msg);
-        return luaL_error(l, "null format/command string");
-    }
-
-    o_send_command(cmd, msg);
-    lo_message_free(msg);
+    o_send_packet(packet.data(), packet.size());
     lua_settop(l, 0);
     return 0;
 }

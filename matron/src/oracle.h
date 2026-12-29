@@ -90,7 +90,7 @@ extern void o_request_poll_report(void);
 
 // issue a command to the engine, adds /command/ pattern
 // caller is responsible for freeing memory
-extern void o_send_command(const char *name, lo_message msg);
+extern void o_send_packet(const char *data, size_t size);
 
 // start or stop a poll
 // extern void o_set_poll_state(const char *name, bool state);

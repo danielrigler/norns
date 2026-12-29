@@ -59,11 +59,16 @@ end
 -- @param fmt - OSC format string (e.g. 'isf' for "int string float")
 Engine.add_command = function(id, name, fmt)
   local func = function(...)
-    local arg={...}
-    if select("#",...) ~= #fmt then
-   print("warning: wrong count of arguments for command '"..name.."'")
+    local n = select("#",...)
+    if n ~= #fmt then
+      print("warning: wrong count of arguments for command '"..name.."'")
     end
-    _norns.send_command(id, table.unpack(arg))
+    local a, b = ...
+    if a ~= nil and (n == 1 or n == 2 and b ~= nil) then
+      _norns.send_command(id, ...)
+    else
+      _norns.send_command(id, table.unpack({...}))
+    end
   end
   Engine.commands[name] = {
     id = id,
