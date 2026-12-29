@@ -1,6 +1,6 @@
 # norns, performance fork
 
-unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), maintained by Daniel Rigler and modified since december 2026. based on v3.0.2 plus the changes in monome main up to 23 december 2026. for the official version and for support, use the original.
+unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), maintained by Daniel Rigler and modified since december 2026. based on v3.0.2 plus the changes in monome main up to 29 december 2026. for the official version and for support, use the original.
 
 > **ai-assisted code:** the changes in this fork are not entirely Daniel's own work. they were written with Claude, an ai assistant by Anthropic, under Daniel's direction. norns itself is made by [monome](https://monome.org) and its contributors.
 
@@ -30,7 +30,7 @@ compared to monome main:
 - the pitch trackers of the inputs run only while a script uses them
 
 **screen optimizations**
-- frames are shown as soon as they are ready instead of at the next tick
+- frames are shown as soon as the script has finished drawing instead of at the next tick. half-finished frames, from more than one `screen.update()` in a redraw, are not shown
 - only the changed rows are sent, unchanged frames are skipped
 - drawing calls go directly to the screen code in batches, plain rectangles are drawn without cairo
 - letters and small shapes are remembered and copied instead of being drawn again. each one is first compared with what cairo draws, pixel by pixel, and cairo keeps drawing where they would differ
