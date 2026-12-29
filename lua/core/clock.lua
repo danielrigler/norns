@@ -61,6 +61,7 @@ end
 -- todo: use c api instead
 clock.resume = function(coro_id, ...)
   local coro = clock.threads[coro_id]
+  if coro == nil then return end
 
   local result, mode, time, offset = resume(coro, ...)
 
