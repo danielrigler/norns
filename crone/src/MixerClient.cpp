@@ -80,7 +80,7 @@ void MixerClient::process(jack_nframes_t numFrames) {
 
     bus.ins_in.clear(numFrames);
     // process tape playback
-    bus.tape.clear();
+    bus.tape.clear(numFrames);
     if (tape.playbackHasFile()) {
         // FIXME: another stupid pointer array.
         float *dst[2] = {static_cast<float *>(bus.tape.buf[0]), static_cast<float *>(bus.tape.buf[1])};
