@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -59,6 +60,9 @@ void matron_cleanup(void) {
 
 int matron_main(int argc, char **argv) {
     args_parse(argc, argv);
+
+    // wake timers on time. inherited by the threads created below
+    prctl(PR_SET_TIMERSLACK, 1);
 
     print_version();
     init_platform();

@@ -21,6 +21,7 @@
 #include "events.h"
 #include "hello.h"
 #include "oracle.h"
+#include "osc_thread.h"
 
 #include "crone.h"
 #include "crone_param_dispatch.h"
@@ -29,6 +30,7 @@
 static lo_address ext_addr;
 
 static lo_server_thread st;
+static OscThread receiver;
 
 //-------------------
 //--- audio engine descriptor management
@@ -179,13 +181,14 @@ void o_init(void) {
     // generic data blob
     lo_server_thread_add_method(st, "/poll/data", "ib", handle_poll_data, NULL);
 
-    lo_server_thread_start(st);
+    receiver.start(st);
 }
 
 void o_deinit(void) {
     fprintf(stderr, "killing audio engine\n");
     lo_send(ext_addr, "/engine/kill", "");
     fprintf(stderr, "stopping OSC server\n");
+    receiver.stop();
     lo_server_thread_free(st);
     lo_address_free(ext_addr);
 }

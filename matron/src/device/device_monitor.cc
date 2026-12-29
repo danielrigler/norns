@@ -26,7 +26,7 @@
 
 #define SUB_NAME_SIZE 32
 #define NODE_NAME_SIZE 128
-#define WATCH_TIMEOUT_MS 100
+#define WATCH_TIMEOUT_MS -1
 
 // enumerate unix files to watch
 enum {

@@ -15,6 +15,7 @@
 #include "OscInterface.h"
 #include "crone.h"
 #include "oracle.h"
+#include "osc_thread.h"
 
 using namespace crone;
 
@@ -44,7 +45,8 @@ void OscInterface::init(MixerClient *m, SoftcutClient *sc) {
     mixerClient = m;
     softCutClient = sc;
 
-    lo_server_thread_start(st);
+    static OscThread receiver;
+    receiver.start(st);
 }
 
 void OscInterface::addServerMethod(const char *path, const char *format, Handler handler) {

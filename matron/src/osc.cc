@@ -18,12 +18,14 @@
 #include "events.h"
 #include "oracle.h"
 #include "osc.h"
+#include "osc_thread.h"
 
 #define OSC_CRONE_HOST "127.0.0.1"
 #define OSC_CRONE_PORT "57120"
 static lo_address crone_addr;
 
 static lo_server_thread st;
+static OscThread receiver;
 static DNSServiceRef dnssd_ref;
 
 static int osc_receive(const char *path, const char *types, lo_arg **argv, int argc, lo_message msg, void *user_data);
@@ -33,7 +35,7 @@ void osc_init(void) {
     // receive
     st = lo_server_thread_new(args_remote_port(), lo_error_handler);
     lo_server_thread_add_method(st, NULL, NULL, osc_receive, NULL);
-    lo_server_thread_start(st);
+    receiver.start(st);
 
     DNSServiceRegister(&dnssd_ref, 0, 0, "norns", "_osc._udp", NULL, NULL, htons(lo_server_thread_get_port(st)), 0,
                        NULL, NULL, NULL);
@@ -43,6 +45,7 @@ void osc_init(void) {
 
 void osc_deinit(void) {
     DNSServiceRefDeallocate(dnssd_ref);
+    receiver.stop();
     lo_server_thread_free(st);
     lo_address_free(crone_addr);
 }
