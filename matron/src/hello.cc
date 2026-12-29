@@ -9,7 +9,7 @@
 #include "events.h"
 #include "hello.h"
 #include "oracle.h"
-#include "screen.h"
+#include "screen_events.h"
 #include "weaver.h"
 
 #define LIGHTS 32
@@ -110,8 +110,8 @@ void norns_hello_start() {
     }
 
     srand(time(NULL));
-    screen_aa(0);
-    screen_line_width(1);
+    screen_event_aa(0);
+    screen_event_line_width(1);
 
     for (int i = 0; i < LIGHTS; i++) {
         light[i].range = 1;
@@ -142,7 +142,7 @@ int norns_hello(int live) {
         black.y = 28 + rand() % 8;
     }
 
-    screen_clear();
+    screen_event_clear();
     // screen_line_width(1.0); // FIXME: for some reason setting this disables drawing
 
     center.dx = center.dx + (black.x - center.x) / GRAVITY;
@@ -161,9 +161,9 @@ int norns_hello(int live) {
             light[i].x += light[i].dx;
             light[i].y += light[i].dy;
             alive++;
-            screen_rect(light[i].x, light[i].y, 1, 1);
-            screen_level(ceil(15 * light[i].range / light[i].life) * (start / 64.0));
-            screen_stroke();
+            screen_event_rect(light[i].x, light[i].y, 1, 1);
+            screen_event_level(ceil(15 * light[i].range / light[i].life) * (start / 64.0));
+            screen_event_stroke();
         } else if (live) {
             light[i].life = 64 + rand() % 64;
             light[i].range = light[i].life;
@@ -173,7 +173,7 @@ int norns_hello(int live) {
             light[i].dy = (rand() % 32 - 16) / 96.0;
         }
     }
-    screen_update();
+    screen_event_update();
 
     return alive;
 }
