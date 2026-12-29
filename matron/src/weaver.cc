@@ -53,6 +53,8 @@
 #include "time_since.h"
 #include "weaver.h"
 
+#include "lua_fast.h"
+
 extern "C" {
 #if HAVE_LUA_CJSON
 int luaopen_cjson(lua_State *l);
