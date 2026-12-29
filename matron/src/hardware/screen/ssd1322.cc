@@ -17,8 +17,15 @@ static struct gpiod_line *gpio_dc;
 static struct gpiod_line *gpio_reset;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t surface_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t surface_changed;
+static uint32_t dirty_first = 0;
+static uint32_t dirty_last = 0;
 static pthread_t ssd1322_pthread_t;
 
+#define TICK_NS (1000000000 / 60)
+#define MIN_FRAME_NS (TICK_NS * 3 / 4)
+#define FULL_FRAME_NS 1000000000
+#define SURFACE_ROW_LEN (SSD1322_PIXEL_WIDTH * sizeof(uint32_t))
 #define SPIDEV_BUFFER_LEN SSD1322_PIXEL_WIDTH *SSD1322_PIXEL_HEIGHT * sizeof(uint8_t)
 #define SURFACE_BUFFER_LEN SSD1322_PIXEL_WIDTH *SSD1322_PIXEL_HEIGHT * sizeof(uint32_t)
 
@@ -111,31 +118,44 @@ static int64_t now_ns() {
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
+static void ssd1322_push(bool full);
+
 static void *ssd1322_thread_run(void *p) {
     (void)p;
 
-    const int64_t period = 1000000000 / 60;
-    int64_t next = now_ns();
+    int64_t next_tick = now_ns();
+    int64_t next_frame = next_tick;
+    int64_t next_full = next_tick + FULL_FRAME_NS;
 
     while (spidev_buffer) {
-        if (display_dirty) {
-            ssd1322_refresh();
+        int64_t now = now_ns();
+        const bool full = now >= next_full && !should_turn_on;
+
+        if (full || (display_dirty && now >= next_frame)) {
+            ssd1322_push(full);
+            next_frame = now + MIN_FRAME_NS;
+            if (full) {
+                next_full = now + FULL_FRAME_NS;
+            }
         }
 
-        // If this event happens right before ssd1322_refresh(),
-        // there is quite a bit of flashing. Possibly from being
-        // at a weird sync point with the hardware refresh.
-        event_post(event_data_new(EVENT_SCREEN_REFRESH));
-
-        const int64_t now = now_ns();
-        next += period;
-        if (next < now) {
-            next = now;
+        if (now >= next_tick) {
+            event_post_screen_refresh();
+            next_tick += TICK_NS;
+            if (next_tick < now) {
+                next_tick = now;
+            }
         }
-        struct timespec ts;
-        ts.tv_sec = next / 1000000000;
-        ts.tv_nsec = next % 1000000000;
-        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+
+        pthread_mutex_lock(&surface_lock);
+        const int64_t wake = display_dirty && next_frame < next_tick ? next_frame : next_tick;
+        if (wake > now_ns()) {
+            struct timespec ts;
+            ts.tv_sec = wake / 1000000000;
+            ts.tv_nsec = wake % 1000000000;
+            pthread_cond_timedwait(&surface_changed, &surface_lock, &ts);
+        }
+        pthread_mutex_unlock(&surface_lock);
     }
 
     return NULL;
@@ -143,10 +163,21 @@ static void *ssd1322_thread_run(void *p) {
 
 void ssd1322_init() {
 
-    if (pthread_mutex_init(&lock, NULL) != 0) {
+    pthread_mutexattr_t lock_attr;
+    pthread_mutexattr_init(&lock_attr);
+    pthread_mutexattr_settype(&lock_attr, PTHREAD_MUTEX_RECURSIVE);
+    const int lock_error = pthread_mutex_init(&lock, &lock_attr);
+    pthread_mutexattr_destroy(&lock_attr);
+    if (lock_error) {
         fprintf(stderr, "%s: pthread_mutex_init failed\n", __func__);
         return;
     }
+
+    pthread_condattr_t cond_attr;
+    pthread_condattr_init(&cond_attr);
+    pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&surface_changed, &cond_attr);
+    pthread_condattr_destroy(&cond_attr);
 
     surface_buffer = (uint32_t *)calloc(SURFACE_BUFFER_LEN, 1);
     if (surface_buffer == NULL) {
@@ -248,10 +279,29 @@ void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_colo
         }
 
         const uint8_t *data = cairo_image_surface_get_data(surface_pointer);
-        if (should_turn_on || should_translate_color != surface_may_have_color || memcmp(surface_buffer, data, SURFACE_BUFFER_LEN) != 0) {
-            memcpy(surface_buffer, data, SURFACE_BUFFER_LEN);
+        uint8_t *shown = (uint8_t *)surface_buffer;
+        uint32_t first = 0;
+        uint32_t last = SSD1322_PIXEL_HEIGHT - 1;
+        if (!should_turn_on && should_translate_color == surface_may_have_color) {
+            while (first <= last && memcmp(shown + first * SURFACE_ROW_LEN, data + first * SURFACE_ROW_LEN, SURFACE_ROW_LEN) == 0) {
+                ++first;
+            }
+            while (last > first && memcmp(shown + last * SURFACE_ROW_LEN, data + last * SURFACE_ROW_LEN, SURFACE_ROW_LEN) == 0) {
+                --last;
+            }
+        }
+        if (first <= last) {
+            memcpy(shown + first * SURFACE_ROW_LEN, data + first * SURFACE_ROW_LEN, (last - first + 1) * SURFACE_ROW_LEN);
             should_translate_color = surface_may_have_color;
-            display_dirty = true;
+            if (display_dirty) {
+                dirty_first = first < dirty_first ? first : dirty_first;
+                dirty_last = last > dirty_last ? last : dirty_last;
+            } else {
+                dirty_first = first;
+                dirty_last = last;
+                display_dirty = true;
+                pthread_cond_signal(&surface_changed);
+            }
         }
     } else {
         fprintf(stderr, "%s: surface_buffer (%p) surface_pointer (%p)\n", __func__, surface_buffer, surface_pointer);
@@ -262,6 +312,10 @@ early_return:
 }
 
 void ssd1322_refresh() {
+    ssd1322_push(true);
+}
+
+static void ssd1322_push(bool full) {
     struct spi_ioc_transfer transfer = {0};
 
     if (spidev_fd <= 0) {
@@ -276,6 +330,11 @@ void ssd1322_refresh() {
 
     pthread_mutex_lock(&surface_lock);
 
+    const uint32_t first = full ? 0 : dirty_first;
+    const uint32_t last = full ? SSD1322_PIXEL_HEIGHT - 1 : dirty_last;
+    const uint32_t begin = first * SSD1322_PIXEL_WIDTH;
+    const uint32_t end = (last + 1) * SSD1322_PIXEL_WIDTH;
+
     // Use ARM's NEON vector instrinsics to do some efficient processing.
     // In both cases below, vsri (Vector Shift Right and Insert) is being
     // used to accomplish the same thing as if each byte were ANDed with
@@ -288,7 +347,7 @@ void ssd1322_refresh() {
         // grayscale value. Use a multiple of 16 because a 4-bit grayscale
         // value should fit into the upper nibble of the 8-bit value. The
         // decimal approximation is out of 256: 80 + 160 + 16 = 256.
-        for (uint32_t i = 0; i < SPIDEV_BUFFER_LEN; i += 8) {
+        for (uint32_t i = begin; i < end; i += 8) {
             const uint8x8x4_t pixel = vld4_u8((const uint8_t *)(surface_buffer + i));
             const uint16x8_t r = vmull_u8(pixel.val[2], vdup_n_u8(64));  // R * ~ 0.2627
             const uint16x8_t g = vmull_u8(pixel.val[1], vdup_n_u8(160)); // G * ~ 0.6780
@@ -300,7 +359,7 @@ void ssd1322_refresh() {
         // If the surface has only been drawn to, we can guarantee that RGB are
         // all equal values representing a grayscale value. So, we can take any
         // of those channels arbitrarily. Use the green channel just because.
-        for (uint32_t i = 0; i < SPIDEV_BUFFER_LEN; i += 16) {
+        for (uint32_t i = begin; i < end; i += 16) {
             const uint8x16x4_t ARGB = vld4q_u8((uint8_t *)(surface_buffer + i));
             vst1q_u8(spidev_buffer + i, vsriq_n_u8(ARGB.val[1], ARGB.val[1], 4));
         }
@@ -309,33 +368,23 @@ void ssd1322_refresh() {
     display_dirty = false;
     pthread_mutex_unlock(&surface_lock);
 
+    pthread_mutex_lock(&lock);
     write_command_with_data(SSD1322_SET_COLUMN_ADDRESS, 28, 91);
-    write_command_with_data(SSD1322_SET_ROW_ADDRESS, 0, 63);
+    write_command_with_data(SSD1322_SET_ROW_ADDRESS, (int)first, (int)last);
     write_command(SSD1322_WRITE_RAM_COMMAND);
+    gpiod_line_set_value(gpio_dc, 1);
+
+    transfer.tx_buf = (unsigned long)(spidev_buffer + begin);
+    transfer.len = end - begin; // Max is defined in /boot/config.txt
+    if (ioctl(spidev_fd, SPI_IOC_MESSAGE(1), &transfer) < 0) {
+        fprintf(stderr, "%s: SPI data transfer failed.\n", __func__);
+    }
 
     if (should_turn_on) {
         write_command(SSD1322_SET_DISPLAY_ON);
-        should_turn_on = 0;
+        should_turn_on = false;
     }
-
-    pthread_mutex_lock(&lock);
-    gpiod_line_set_value(gpio_dc, 1);
-
-    const uint32_t spidev_bufsize = 8192; // Max is defined in /boot/config.txt
-    const uint32_t n_transfers = SPIDEV_BUFFER_LEN / spidev_bufsize;
-    for (uint32_t i = 0; i < n_transfers; i++) {
-        transfer.tx_buf = (unsigned long)(spidev_buffer + (i * spidev_bufsize));
-        transfer.len = SPIDEV_BUFFER_LEN / n_transfers;
-        if (ioctl(spidev_fd, SPI_IOC_MESSAGE(1), &transfer) < 0) {
-            fprintf(stderr, "%s: SPI data transfer %d of %d failed.\n",
-                    __func__, i, n_transfers);
-            goto early_return;
-        }
-    }
-
-early_return:
     pthread_mutex_unlock(&lock);
-    return;
 }
 
 void ssd1322_set_brightness(uint8_t b) {

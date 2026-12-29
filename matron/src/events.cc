@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
 #include <pthread.h>
 
 #include "battery.h"
@@ -46,6 +47,8 @@ static void handle_event(union event_data *ev);
 
 /// helpers
 static void handle_engine_report(void);
+
+static std::atomic<bool> screen_refresh_pending{false};
 
 // add an event data struct to the end of the event queue
 // *does* allocate queue node memory!
@@ -176,6 +179,12 @@ MATRON_API void event_post(union event_data *ev) {
     evq_push(ev);
     // ...handler actually wakes up once we release the lock
     pthread_mutex_unlock(&evq.lock);
+}
+
+void event_post_screen_refresh(void) {
+    if (!screen_refresh_pending.exchange(true)) {
+        event_post(event_data_new(EVENT_SCREEN_REFRESH));
+    }
 }
 
 // main loop to read events!
@@ -349,6 +358,7 @@ static void handle_event(union event_data *ev) {
         w_handle_custom_weave(&(ev->custom));
         break;
     case EVENT_SCREEN_REFRESH:
+        screen_refresh_pending = false;
         w_handle_screen_refresh();
         break;
     case EVENT_SERIAL_CONFIG:
