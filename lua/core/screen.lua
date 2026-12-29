@@ -5,6 +5,7 @@
 
 local Screen = {}
 
+local _norns = _norns
 local metro = require 'core/metro'
 local screensaver = metro[36]
 
@@ -17,11 +18,28 @@ local contrast = loaded_settings.contrast or 127
 local gamma = loaded_settings.gamma or 1.0
 local module_just_loaded = true
 
-screensaver.event = function()
+local last_ping = 0
+local armed_time = 0
+
+local now = function()
+  return (_norns.get_time())
+end
+
+local sleep = function()
   _norns.screen_clear()
   _norns.screen_update()
   sleeping = true
+  screensaver.is_running = false
   Screen.update = function() end
+end
+
+screensaver.event = function()
+  local left = last_ping + armed_time - now()
+  if left > 0 and left <= armed_time then
+    _norns.metro_start(screensaver.id, left, screensaver.count, 1)
+  else
+    sleep()
+  end
 end
 screensaver.time = 900
 screensaver.count = 1
@@ -39,7 +57,11 @@ end
 
 --- restart screen saver timer
 Screen.ping = function()
-  screensaver:start()
+  last_ping = now()
+  if not screensaver.is_running or armed_time ~= screensaver.time then
+    armed_time = screensaver.time
+    screensaver:start()
+  end
   if sleeping == true then
     Screen.update = Screen.update_default
   end
@@ -581,7 +603,7 @@ Screen.invert = function(i)
 end
 
 Screen.sleep = function()
-  screensaver:event()
+  sleep()
 end
 
 return Screen
