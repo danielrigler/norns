@@ -19,6 +19,7 @@
 static pthread_t tid;
 // microseconds per frame
 static const int tick_us = 5000;
+static const int fade_tick_us = 2000;
 // frames before timeout
 static const int timeout_ticks = 2400; // ~12 seconds?
 
@@ -74,7 +75,7 @@ void *hello_loop(void *p) {
 
     // fadeout
     while (norns_hello(0)) {
-        usleep(tick_us);
+        usleep(fade_tick_us);
     }
 
     if (timeout) {
