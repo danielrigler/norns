@@ -18,18 +18,30 @@ unofficial, experimental fork of [monome/norns](https://github.com/monome/norns)
 each change is a separate commit: [see them here](https://github.com/danielrigler/norns/compare/main...perf)
 
 **install on norns**
+
+needs norns 3.0.2 (version 260819) or newer, it does not start on 2.x. to check:
+```
+cat ~/version.txt
+```
+if the number is lower, install the beta first: go to SYSTEM > UPDATE, hold K1 and press K3, choose beta with E2, press K3.
+
+then:
 ```
 cd ~
 git clone --recursive -b perf https://github.com/danielrigler/norns.git norns-perf
 cd norns-perf
 ./waf configure --release && ./waf build --release -j2
-./build/norns/norns --check
-cd ~ && mv -T norns norns-stock && mv -T norns-perf norns
-sudo reboot
+./build/norns/norns --check && cd ~ && mv -T norns norns-stock && mv -T norns-perf norns && sudo reboot
 ```
-to go back, swap the two folders again. a system update from the norns menu replaces this version with the official one.
+to go back to the original:
+```
+cd ~ && mv -T norns norns-perf && mv -T norns-stock norns && sudo reboot
+```
+a system update from the norns menu replaces this version with the official one.
 
 **update on norns**
+
+only if this version is already installed. after a fresh system install, follow the steps above.
 ```
 cd ~/norns
 git pull && git submodule update --init --recursive
