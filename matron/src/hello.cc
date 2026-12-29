@@ -174,6 +174,7 @@ int norns_hello(int live) {
         }
     }
     screen_event_update();
+    screen_event_present(NULL);
 
     return alive;
 }

@@ -13,6 +13,7 @@ extern void screen_init(void);
 extern void screen_deinit(void);
 
 extern void screen_update(void);
+extern void screen_present(void);
 extern void screen_save(void);
 extern void screen_restore(void);
 extern void screen_font_face(int i);

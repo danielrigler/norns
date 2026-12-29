@@ -12,6 +12,10 @@ static bool should_translate_color = false;
 static bool should_turn_on = true;
 static uint8_t *spidev_buffer = NULL;
 static uint32_t *surface_buffer = NULL;
+static uint32_t *staged_buffer = NULL;
+static bool staged = false;
+static bool staged_color = false;
+static int64_t staged_since = 0;
 static struct gpiod_chip *gpio_0;
 static struct gpiod_line *gpio_dc;
 static struct gpiod_line *gpio_reset;
@@ -119,6 +123,7 @@ static int64_t now_ns() {
 }
 
 static void ssd1322_push(bool full);
+static void show_staged();
 
 static void *ssd1322_thread_run(void *p) {
     (void)p;
@@ -129,6 +134,13 @@ static void *ssd1322_thread_run(void *p) {
 
     while (spidev_buffer) {
         int64_t now = now_ns();
+
+        pthread_mutex_lock(&surface_lock);
+        if (staged && now - staged_since >= TICK_NS / 2) {
+            show_staged();
+        }
+        pthread_mutex_unlock(&surface_lock);
+
         const bool full = now >= next_full && !should_turn_on;
 
         if (full || (display_dirty && now >= next_frame)) {
@@ -182,6 +194,12 @@ void ssd1322_init() {
     surface_buffer = (uint32_t *)calloc(SURFACE_BUFFER_LEN, 1);
     if (surface_buffer == NULL) {
         fprintf(stderr, "%s: couldn't allocate surface_buffer\n", __func__);
+        return;
+    }
+
+    staged_buffer = (uint32_t *)calloc(SURFACE_BUFFER_LEN, 1);
+    if (staged_buffer == NULL) {
+        fprintf(stderr, "%s: couldn't allocate staged_buffer\n", __func__);
         return;
     }
 
@@ -265,10 +283,48 @@ void ssd1322_deinit() {
     }
 }
 
+static void show_staged() {
+    const uint8_t *data = (const uint8_t *)staged_buffer;
+    uint8_t *shown = (uint8_t *)surface_buffer;
+    uint32_t first = 0;
+    uint32_t last = SSD1322_PIXEL_HEIGHT - 1;
+
+    staged = false;
+    if (!should_turn_on && should_translate_color == staged_color) {
+        while (first <= last && memcmp(shown + first * SURFACE_ROW_LEN, data + first * SURFACE_ROW_LEN, SURFACE_ROW_LEN) == 0) {
+            ++first;
+        }
+        while (last > first && memcmp(shown + last * SURFACE_ROW_LEN, data + last * SURFACE_ROW_LEN, SURFACE_ROW_LEN) == 0) {
+            --last;
+        }
+    }
+    if (first <= last) {
+        memcpy(shown + first * SURFACE_ROW_LEN, data + first * SURFACE_ROW_LEN, (last - first + 1) * SURFACE_ROW_LEN);
+        should_translate_color = staged_color;
+        if (display_dirty) {
+            dirty_first = first < dirty_first ? first : dirty_first;
+            dirty_last = last > dirty_last ? last : dirty_last;
+        } else {
+            dirty_first = first;
+            dirty_last = last;
+            display_dirty = true;
+            pthread_cond_signal(&surface_changed);
+        }
+    }
+}
+
+void ssd1322_present() {
+    pthread_mutex_lock(&surface_lock);
+    if (staged) {
+        show_staged();
+    }
+    pthread_mutex_unlock(&surface_lock);
+}
+
 void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_color) {
     pthread_mutex_lock(&surface_lock);
 
-    if (surface_buffer != NULL && surface_pointer != NULL) {
+    if (staged_buffer != NULL && surface_pointer != NULL) {
         const uint32_t surface_w = cairo_image_surface_get_width(surface_pointer);
         const uint32_t surface_h = cairo_image_surface_get_height(surface_pointer);
         cairo_format_t surface_f = cairo_image_surface_get_format(surface_pointer);
@@ -278,33 +334,14 @@ void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_colo
             goto early_return;
         }
 
-        const uint8_t *data = cairo_image_surface_get_data(surface_pointer);
-        uint8_t *shown = (uint8_t *)surface_buffer;
-        uint32_t first = 0;
-        uint32_t last = SSD1322_PIXEL_HEIGHT - 1;
-        if (!should_turn_on && should_translate_color == surface_may_have_color) {
-            while (first <= last && memcmp(shown + first * SURFACE_ROW_LEN, data + first * SURFACE_ROW_LEN, SURFACE_ROW_LEN) == 0) {
-                ++first;
-            }
-            while (last > first && memcmp(shown + last * SURFACE_ROW_LEN, data + last * SURFACE_ROW_LEN, SURFACE_ROW_LEN) == 0) {
-                --last;
-            }
-        }
-        if (first <= last) {
-            memcpy(shown + first * SURFACE_ROW_LEN, data + first * SURFACE_ROW_LEN, (last - first + 1) * SURFACE_ROW_LEN);
-            should_translate_color = surface_may_have_color;
-            if (display_dirty) {
-                dirty_first = first < dirty_first ? first : dirty_first;
-                dirty_last = last > dirty_last ? last : dirty_last;
-            } else {
-                dirty_first = first;
-                dirty_last = last;
-                display_dirty = true;
-                pthread_cond_signal(&surface_changed);
-            }
+        memcpy(staged_buffer, cairo_image_surface_get_data(surface_pointer), SURFACE_BUFFER_LEN);
+        staged_color = surface_may_have_color;
+        if (!staged) {
+            staged = true;
+            staged_since = now_ns();
         }
     } else {
-        fprintf(stderr, "%s: surface_buffer (%p) surface_pointer (%p)\n", __func__, surface_buffer, surface_pointer);
+        fprintf(stderr, "%s: staged_buffer (%p) surface_pointer (%p)\n", __func__, staged_buffer, surface_pointer);
     }
 
 early_return:
@@ -312,6 +349,7 @@ early_return:
 }
 
 void ssd1322_refresh() {
+    ssd1322_present();
     ssd1322_push(true);
 }
 

@@ -13,6 +13,7 @@
 #include "device_monome.h"
 #include "events.h"
 #include "oracle.h"
+#include "screen_events.h"
 #include "stat.h"
 #include "weaver.h"
 
@@ -216,6 +217,7 @@ void event_loop(void) {
         if (ev != NULL) {
             handle_event(ev);
         }
+        screen_event_present(events_pending);
     }
 }
 

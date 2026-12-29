@@ -618,6 +618,12 @@ void screen_update(void) {
     ssd1322_update(surface, surface_may_have_color);
 }
 
+void screen_present(void) {
+#ifndef NORNS_DESKTOP
+    ssd1322_present();
+#endif
+}
+
 void screen_save(void) {
     if (on_display()) {
         saved.push_back(now);

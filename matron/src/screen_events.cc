@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <string>
 #include <unordered_map>
@@ -43,6 +44,15 @@ static text_state text_now;
 static std::vector<text_state> text_saved;
 static std::unordered_map<std::string, text_size> text_sizes;
 #define TEXT_SIZES_MAX 512
+
+#define PRESENT_MS 8
+static thread_local int64_t update_time = 0;
+
+static int64_t now_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 + 1;
+}
 
 static void text_state_forget();
 static void *screen_event_loop(void *);
@@ -90,6 +100,7 @@ static void screen_event_data_move(struct screen_event_data *dst, struct screen_
 static bool screen_event_flushes(int type) {
     switch (type) {
     case SCREEN_EVENT_UPDATE:
+    case SCREEN_EVENT_PRESENT:
     case SCREEN_EVENT_TEXT_EXTENTS:
     case SCREEN_EVENT_CURRENT_POINT:
     case SCREEN_EVENT_PEEK:
@@ -162,6 +173,9 @@ void handle_screen_event(struct screen_event_data *ev) {
     switch (ev->type) {
     case SCREEN_EVENT_UPDATE:
         screen_update();
+        break;
+    case SCREEN_EVENT_PRESENT:
+        screen_present();
         break;
     case SCREEN_EVENT_SAVE:
         screen_save();
@@ -338,6 +352,20 @@ void screen_event_update(void) {
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_UPDATE;
+    screen_event_data_push(&ev);
+    if (!update_time) {
+        update_time = now_ms();
+    }
+}
+
+void screen_event_present(bool (*busy)(void)) {
+    if (!update_time || (busy && busy() && now_ms() - update_time < PRESENT_MS)) {
+        return;
+    }
+    update_time = 0;
+    struct screen_event_data ev;
+    screen_event_data_init(&ev);
+    ev.type = SCREEN_EVENT_PRESENT;
     screen_event_data_push(&ev);
 }
 

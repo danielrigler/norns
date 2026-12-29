@@ -55,6 +55,7 @@ typedef enum {
     SCREEN_EVENT_BRIGHTNESS,
     SCREEN_EVENT_CONTRAST,
     SCREEN_EVENT_INVERT,
+    SCREEN_EVENT_PRESENT,
 } screen_event_id_t;
 
 //----------------

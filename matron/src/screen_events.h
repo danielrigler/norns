@@ -8,6 +8,7 @@ extern "C" {
 extern void screen_events_init();
 
 extern void screen_event_update(void);
+extern void screen_event_present(bool (*busy)(void));
 extern void screen_event_save(void);
 extern void screen_event_restore(void);
 extern void screen_event_font_face(int i);
