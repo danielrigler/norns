@@ -53,6 +53,7 @@ int dev_monome_init(void *self) {
 
     memset(md->data, 0, sizeof(md->data));
     memset(md->dirty, 0, sizeof(md->dirty));
+    memset(md->sent_valid, 0, sizeof(md->sent_valid));
 
     md->rows = monome_get_rows(md->m);
     md->cols = monome_get_cols(md->m);
@@ -117,6 +118,7 @@ void dev_monome_set_rotation(struct dev_monome *md, uint8_t rotation) {
             md->quad_yoff[1] = 8;
         }
     }
+    memset(md->sent_valid, 0, sizeof(md->sent_valid));
     monome_set_rotation(md->m, (monome_rotate_t)rotation);
 }
 
@@ -175,12 +177,17 @@ void dev_monome_refresh(struct dev_monome *md) {
 
     for (int quad = 0; quad < md->quads; quad++) {
         if (md->dirty[quad]) {
+            md->dirty[quad] = false;
+            if (md->sent_valid[quad] && memcmp(md->sent[quad], md->data[quad], sizeof(md->data[quad])) == 0) {
+                continue;
+            }
+            memcpy(md->sent[quad], md->data[quad], sizeof(md->data[quad]));
+            md->sent_valid[quad] = true;
             if (md->type == DEVICE_MONOME_TYPE_ARC) {
                 monome_led_ring_map(md->m, quad, md->data[quad]);
             } else {
                 monome_led_level_map(md->m, md->quad_xoff[quad], md->quad_yoff[quad], md->data[quad]);
             }
-            md->dirty[quad] = false;
         }
     }
 }
