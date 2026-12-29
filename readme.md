@@ -4,17 +4,65 @@ unofficial, experimental fork of [monome/norns](https://github.com/monome/norns)
 
 > **ai-assisted code:** the changes in this fork are not entirely Daniel's own work. they were written with Claude, an ai assistant by Anthropic, under Daniel's direction. norns itself is made by [monome](https://monome.org) and its contributors.
 
-**what is different**
-- lua is built into norns and tuned for the cpu: faster numbers, tables and strings, garbage is collected while norns is idle
-- screen: frames are shown at once instead of at the next tick, only changed rows are sent, drawing calls cost about half
-- encoders and keys no longer restart a thread for the screensaver on every step, fast encoder turns no longer lose steps
+compared to monome main:
+
+**bugs fixed**
+- restart no longer gets stuck on "restarting.": norns closes its connections to jack before it stops, and jack is restarted too. this also helps after an ssh logout
+- restart and sleep are no longer held up by a running script command or a script error
+- the emergency restart (hold K3, K2 and K1 for 10 seconds) also restarts jack
+- encoders: fast turns no longer lose steps, and no longer write outside their memory
+- softcut: loading more audio than fits no longer writes past the end of the buffer
+- softcut: reading past the end of a file gives silence instead of leftover audio
+- softcut: recording without playback no longer sends undefined values to the output filter
+- images: freeing an image that is still being drawn is safe
+- screenshots wait until the drawing is finished
+- clocks: cancelling a clock just when it is due no longer causes an error
+
+**audio optimizations**
+- softcut plays and records in blocks, skips finished level and rate changes and stopped heads
+- reverb rewritten to work in blocks, compressor calculates only while it reduces the level
+- mixer skips silent and unchanged levels and needless copies
+- samples are read front to back without seeking, compressed files load much faster
+- clearing a softcut buffer touches only the parts that were used
+- softcut position updates are sent when the position changes instead of being checked all the time
+- the pitch trackers of the inputs run only while a script uses them
+
+**screen optimizations**
+- frames are shown as soon as they are ready instead of at the next tick
+- only the changed rows are sent, unchanged frames are skipped
+- drawing calls go directly to the screen code in batches, plain rectangles are drawn without cairo
+- text sizes are remembered instead of waiting for the screen each time
+
+**script optimizations**
+- lua 5.3.6 is built in and tuned for the cpu: faster numbers, tables, comparisons and strings
+- lua garbage is collected while norns has nothing else to do
+- reading and setting params takes about half the work
+- the script list appears at once and is refreshed in the background
+
+**input, clock and system optimizations**
+- encoders and keys no longer start a new screensaver thread on every step
 - clock events fire closer to their due time
 - grid and arc leds are sent only when they change
-- softcut, mixer, reverb and compressor use less cpu, compressed samples load much faster
-- faster params, the script list appears at once
-- far fewer wakeups while idle
-- no startup sound, shorter fade after the boot animation
-- a restart no longer gets stuck on "restarting."
+- idle threads sleep until there is something to do, ableton link sleeps while it is off
+
+**other changes**
+- no startup sound
+- shorter fade after the boot animation
+
+**measured**
+
+| | less cpu work |
+|---|---|
+| softcut, 6 voices playing | 86% |
+| softcut, 6 voices playing and recording | 82% |
+| mixer with reverb | 63% |
+| mixer with compressor | 42% |
+| encoder step, the part norns does | 79% |
+| key press, the part norns does | 87% |
+| drawing calls | 26 to 59% |
+| `params:get` and `params:set` | 48% |
+
+wakeups while idle: about 1690 per second before, 450 now. all of this was counted against v3.0.2 on an emulated arm cpu (cpu work = instructions), not on a real norns.
 
 each change is a separate commit: [see them here](https://github.com/danielrigler/norns/compare/main...perf)
 
