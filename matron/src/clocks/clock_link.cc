@@ -11,6 +11,8 @@
 #include "clock.h"
 #include "clock_link.h"
 
+#define CLOCK_LINK_SETTLE_STEPS 4
+
 static pthread_t clock_link_thread;
 
 static struct clock_link_shared_data_t {
@@ -21,17 +23,25 @@ static struct clock_link_shared_data_t {
     bool start_stop_sync;
     bool transport_start;
     bool transport_stop;
+    int steps; // left to do while link is off
     pthread_mutex_t lock;
+    pthread_cond_t wake;
 } clock_link_shared_data;
+
+// call with the lock held after changing shared data
+static void clock_link_changed() {
+    clock_link_shared_data.steps = CLOCK_LINK_SETTLE_STEPS;
+    pthread_cond_signal(&clock_link_shared_data.wake);
+}
 
 static abl_link clock_link;
 
 static clock_reference_t clock_link_reference;
 
-static void clock_link_step(abl_link_session_state state) {
+static bool clock_link_step(abl_link_session_state state) {
     // exit early if lock is not available
     if (pthread_mutex_trylock(&clock_link_shared_data.lock) != 0) {
-        return;
+        return false;
     }
 
     abl_link_capture_app_session_state(clock_link, state);
@@ -79,6 +89,7 @@ static void clock_link_step(abl_link_session_state state) {
     abl_link_enable_start_stop_sync(clock_link, clock_link_shared_data.start_stop_sync);
 
     pthread_mutex_unlock(&clock_link_shared_data.lock);
+    return true;
 }
 
 static void *clock_link_run(void *p) {
@@ -89,7 +100,19 @@ static void *clock_link_run(void *p) {
     state = abl_link_create_session_state();
 
     while (true) {
-        clock_link_step(state);
+        // sleep while link is off and nothing was requested
+        pthread_mutex_lock(&clock_link_shared_data.lock);
+        while (!clock_link_shared_data.enabled && clock_link_shared_data.steps == 0) {
+            pthread_cond_wait(&clock_link_shared_data.wake, &clock_link_shared_data.lock);
+        }
+        if (clock_link_shared_data.steps > 0) {
+            clock_link_shared_data.steps--;
+        }
+        pthread_mutex_unlock(&clock_link_shared_data.lock);
+
+        while (!clock_link_step(state)) {
+            usleep(1000);
+        }
 
         usleep(1000000 / 100);
     }
@@ -109,6 +132,7 @@ void clock_link_start() {
     clock_link_shared_data.quantum = 4;
     clock_link_shared_data.requested_tempo = 0;
     clock_link_shared_data.enabled = false;
+    clock_link_shared_data.steps = CLOCK_LINK_SETTLE_STEPS;
 
     pthread_create(&clock_link_thread, &attr, &clock_link_run, NULL);
     pthread_attr_destroy(&attr);
@@ -118,42 +142,49 @@ void clock_link_start() {
 void clock_link_join_session() {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.enabled = true;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 
 void clock_link_leave_session() {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.enabled = false;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 
 void clock_link_set_quantum(double quantum) {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.quantum = quantum;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 
 void clock_link_set_tempo(double tempo) {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.requested_tempo = tempo;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 
 void clock_link_set_transport_stop() {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.transport_stop = true;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 
 void clock_link_set_transport_start() {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.transport_start = true;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 
 void clock_link_set_start_stop_sync(bool sync_enabled) {
     pthread_mutex_lock(&clock_link_shared_data.lock);
     clock_link_shared_data.start_stop_sync = sync_enabled;
+    clock_link_changed();
     pthread_mutex_unlock(&clock_link_shared_data.lock);
 }
 

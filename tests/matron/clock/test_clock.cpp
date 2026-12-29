@@ -87,6 +87,8 @@ void clock_scheduler_reset_sync_events() {
         g_mock->scheduler_reset_sync_events();
     }
 }
+void clock_scheduler_wake() {
+}
 void clock_scheduler_reschedule_sync_events() {
     if (g_mock) {
         g_mock->scheduler_reschedule_sync_events();

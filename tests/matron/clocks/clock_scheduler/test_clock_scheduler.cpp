@@ -42,6 +42,9 @@ double clock_get_beats() {
 double clock_get_tempo() {
     return 120.0;
 }
+clock_source_t clock_get_source() {
+    return CLOCK_SOURCE_MIDI;
+}
 
 // override event stubs to capture posted events.
 union event_data *event_data_new(event_t evcode) {

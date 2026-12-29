@@ -103,12 +103,17 @@ void clock_update_source_reference(clock_reference_t *reference, double beat, do
     pthread_mutex_lock(&(reference->lock));
 
     double current_time = clock_get_system_time();
+    const bool tempo_changed = reference->beat_duration != beat_duration;
 
     reference->beat_duration = beat_duration;
     reference->last_beat_time = current_time;
     reference->beat = beat;
 
     pthread_mutex_unlock(&(reference->lock));
+
+    if (tempo_changed) {
+        clock_scheduler_wake();
+    }
 }
 
 void clock_start_from_source(clock_source_t source) {
@@ -130,6 +135,10 @@ void clock_reschedule_sync_events_from_source(clock_source_t source) {
     if (clock_source == source) {
         clock_scheduler_reschedule_sync_events();
     }
+}
+
+clock_source_t clock_get_source() {
+    return clock_source;
 }
 
 void clock_set_source(clock_source_t source) {

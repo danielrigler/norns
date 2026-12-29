@@ -39,7 +39,7 @@ static volatile bool clock_scheduler_thread_stop = false;
 static clock_scheduler_event_t clock_scheduler_events[NUM_CLOCK_SCHEDULER_EVENTS];
 static int clock_scheduler_num_events = 0;
 static pthread_mutex_t clock_scheduler_events_lock;
-static pthread_cond_t clock_scheduler_wake;
+static pthread_cond_t clock_scheduler_changed;
 static double clock_scheduler_wake_time = 0;
 
 static void clock_scheduler_post_clock_resume_event(int thread_id, double value) {
@@ -105,7 +105,7 @@ static double clock_scheduler_time_left(const clock_scheduler_event_t *event) {
 
 static void clock_scheduler_wake_for(const clock_scheduler_event_t *event) {
     if (clock_get_system_time() + clock_scheduler_time_left(event) < clock_scheduler_wake_time) {
-        pthread_cond_signal(&clock_scheduler_wake);
+        pthread_cond_signal(&clock_scheduler_changed);
     }
 }
 
@@ -115,7 +115,7 @@ static void clock_scheduler_wait(double seconds) {
     const int64_t ns = ts.tv_nsec + (int64_t)(seconds * 1000000000.0);
     ts.tv_sec += ns / 1000000000;
     ts.tv_nsec = ns % 1000000000;
-    pthread_cond_timedwait(&clock_scheduler_wake, &clock_scheduler_events_lock, &ts);
+    pthread_cond_timedwait(&clock_scheduler_changed, &clock_scheduler_events_lock, &ts);
 }
 
 static void *clock_scheduler_tick_thread_run(void *p) {
@@ -127,6 +127,8 @@ static void *clock_scheduler_tick_thread_run(void *p) {
     pthread_mutex_lock(&clock_scheduler_events_lock);
 
     while (!clock_scheduler_thread_stop) {
+        // the internal clock reports tempo changes, others drift all the time
+        const double max_wait = clock_get_source() == CLOCK_SOURCE_INTERNAL ? CLOCK_SCHEDULER_IDLE_WAIT : CLOCK_SCHEDULER_MAX_WAIT;
         double wait = CLOCK_SCHEDULER_IDLE_WAIT;
         bool idle = true;
 
@@ -150,7 +152,7 @@ static void *clock_scheduler_tick_thread_run(void *p) {
                 }
 
                 if (event->ready) {
-                    wait = fmin(idle ? CLOCK_SCHEDULER_MAX_WAIT : wait, clock_scheduler_time_left(event) + CLOCK_SCHEDULER_MARGIN);
+                    wait = fmin(idle ? max_wait : wait, clock_scheduler_time_left(event) + CLOCK_SCHEDULER_MARGIN);
                     idle = false;
                 }
             }
@@ -172,7 +174,7 @@ void clock_scheduler_init() {
     pthread_condattr_t attr;
     pthread_condattr_init(&attr);
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    pthread_cond_init(&clock_scheduler_wake, &attr);
+    pthread_cond_init(&clock_scheduler_changed, &attr);
     pthread_condattr_destroy(&attr);
 
     for (int i = 0; i < NUM_CLOCK_SCHEDULER_EVENTS; i++) {
@@ -196,7 +198,13 @@ void clock_scheduler_start() {
 void clock_scheduler_stop() {
     pthread_mutex_lock(&clock_scheduler_events_lock);
     clock_scheduler_thread_stop = true;
-    pthread_cond_signal(&clock_scheduler_wake);
+    pthread_cond_signal(&clock_scheduler_changed);
+    pthread_mutex_unlock(&clock_scheduler_events_lock);
+}
+
+void clock_scheduler_wake() {
+    pthread_mutex_lock(&clock_scheduler_events_lock);
+    pthread_cond_signal(&clock_scheduler_changed);
     pthread_mutex_unlock(&clock_scheduler_events_lock);
 }
 
@@ -306,7 +314,7 @@ void clock_scheduler_reschedule_sync_events() {
         }
     }
 
-    pthread_cond_signal(&clock_scheduler_wake);
+    pthread_cond_signal(&clock_scheduler_changed);
     pthread_mutex_unlock(&clock_scheduler_events_lock);
 }
 
@@ -323,6 +331,6 @@ void clock_scheduler_reset_sync_events() {
         }
     }
 
-    pthread_cond_signal(&clock_scheduler_wake);
+    pthread_cond_signal(&clock_scheduler_changed);
     pthread_mutex_unlock(&clock_scheduler_events_lock);
 }
