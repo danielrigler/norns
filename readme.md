@@ -5,13 +5,15 @@ unofficial, experimental fork of [monome/norns](https://github.com/monome/norns)
 > **ai-assisted code:** the changes in this fork are not entirely Daniel's own work. they were written with Claude, an ai assistant by Anthropic, under Daniel's direction. norns itself is made by [monome](https://monome.org) and its contributors.
 
 **what is different**
-- softcut, mixer, reverb and compressor use less cpu
-- screen refresh is a steady 60 Hz, drawing causes far fewer thread switches
-- whole-pixel rects are drawn directly
-- clock events fire closer to their due time, with fewer thread wakeups
-- faster param lookups in lua
-- supercollider pitch trackers run only when polled
-- fast encoder turns no longer lose steps
+- lua is built into norns and tuned for the cpu: faster numbers, tables and strings, garbage is collected while norns is idle
+- screen: frames are shown at once instead of at the next tick, only changed rows are sent, drawing calls cost about half
+- encoders and keys no longer restart a thread for the screensaver on every step, fast encoder turns no longer lose steps
+- clock events fire closer to their due time
+- grid and arc leds are sent only when they change
+- softcut, mixer, reverb and compressor use less cpu, compressed samples load much faster
+- faster params, the script list appears at once
+- far fewer wakeups while idle
+- no startup sound, shorter fade after the boot animation
 
 each change is a separate commit: [see them here](https://github.com/danielrigler/norns/compare/main...perf)
 
