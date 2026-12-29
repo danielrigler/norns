@@ -39,6 +39,9 @@ double clock_get_system_time() {
 double clock_get_beats() {
     return g_beats.load();
 }
+double clock_get_tempo() {
+    return 120.0;
+}
 
 // override event stubs to capture posted events.
 union event_data *event_data_new(event_t evcode) {
