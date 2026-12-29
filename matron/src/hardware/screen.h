@@ -1,5 +1,7 @@
 #pragma once
 
+#define SCREEN_NUM_FONTS 69
+
 #include <stdbool.h>
 #include <stdint.h>
 

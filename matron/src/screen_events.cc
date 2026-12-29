@@ -1,12 +1,19 @@
 #include <assert.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "event_types.h"
 #include "screen.h"
 #include "screen_events.h"
 #include "screen_events_pr.h"
+#include "screen_results.h"
 
 #define SCREEN_Q_SIZE 16384
 #define SCREEN_Q_MASK (SCREEN_Q_SIZE - 1)
@@ -18,6 +25,25 @@ static int screen_q_wr = 0;
 static int screen_q_rd = 0;
 static bool screen_q_ready = false;
 
+// text settings after all queued events. text sizes are only remembered
+// while these are known: on the main surface and without rotation
+struct text_state {
+    int face = -1;
+    int aa = -1;
+    double size = NAN;
+    bool known = true;
+};
+struct text_size {
+    int width;
+    int height;
+};
+
+static text_state text_now;
+static std::vector<text_state> text_saved;
+static std::unordered_map<std::string, text_size> text_sizes;
+#define TEXT_SIZES_MAX 512
+
+static void text_state_forget();
 static void *screen_event_loop(void *);
 
 static void screen_event_data_push(struct screen_event_data *src);
@@ -313,7 +339,13 @@ void screen_event_update(void) {
     screen_event_data_push(&ev);
 }
 
+void text_state_forget() {
+    text_now.known = false;
+    text_saved.clear();
+}
+
 void screen_event_save(void) {
+    text_saved.push_back(text_now);
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_SAVE;
@@ -321,6 +353,12 @@ void screen_event_save(void) {
 }
 
 void screen_event_restore(void) {
+    if (text_saved.empty()) {
+        text_state_forget();
+    } else {
+        text_now = text_saved.back();
+        text_saved.pop_back();
+    }
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_RESTORE;
@@ -328,6 +366,9 @@ void screen_event_restore(void) {
 }
 
 void screen_event_font_face(int i) {
+    if (i >= 0 && i < SCREEN_NUM_FONTS) {
+        text_now.face = i;
+    }
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_FONT_FACE;
@@ -336,6 +377,7 @@ void screen_event_font_face(int i) {
 }
 
 void screen_event_font_size(double z) {
+    text_now.size = z;
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_FONT_SIZE;
@@ -344,6 +386,7 @@ void screen_event_font_size(double z) {
 }
 
 void screen_event_aa(int z) {
+    text_now.aa = z != 0;
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_AA;
@@ -522,6 +565,34 @@ void screen_event_text_extents(const char *s) {
     screen_event_data_push(&ev);
 }
 
+void screen_event_get_text_size(const char *s, int *width, int *height) {
+    std::string key;
+    if (text_now.known) {
+        key.append((const char *)&text_now.face, sizeof(text_now.face));
+        key.append((const char *)&text_now.aa, sizeof(text_now.aa));
+        key.append((const char *)&text_now.size, sizeof(text_now.size));
+        key.append(s);
+        const auto known = text_sizes.find(key);
+        if (known != text_sizes.end()) {
+            *width = known->second.width;
+            *height = known->second.height;
+            return;
+        }
+    }
+    screen_event_text_extents(s);
+    screen_results_wait();
+    const union screen_results_data *data = screen_results_get();
+    *width = (int)data->text_extents.width;
+    *height = (int)data->text_extents.height;
+    screen_results_free();
+    if (text_now.known) {
+        if (text_sizes.size() >= TEXT_SIZES_MAX) {
+            text_sizes.clear();
+        }
+        text_sizes[key] = {*width, *height};
+    }
+}
+
 void screen_event_text_trim(const char *s, double w) {
     struct screen_event_data ev;
     screen_event_data_init(&ev);
@@ -627,6 +698,7 @@ void screen_event_context_get_current(void) {
 }
 
 void screen_event_context_set(void *screen_context) {
+    text_state_forget();
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_CONTEXT_SET;
@@ -635,6 +707,7 @@ void screen_event_context_set(void *screen_context) {
 }
 
 void screen_event_context_set_primary(void) {
+    text_state_forget();
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_CONTEXT_SET_PRIMARY;
@@ -668,6 +741,7 @@ void screen_event_poke(int x, int y, int w, int h, unsigned char *buf) {
 }
 
 void screen_event_rotate(double r) {
+    text_now.known = false;
     struct screen_event_data ev;
     screen_event_data_init(&ev);
     ev.type = SCREEN_EVENT_ROTATE;

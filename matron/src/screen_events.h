@@ -35,6 +35,7 @@ extern void screen_event_text_trim(const char *s, double w);
 extern void screen_event_clear(void);
 extern void screen_event_close_path(void);
 extern void screen_event_text_extents(const char *s);
+extern void screen_event_get_text_size(const char *s, int *width, int *height);
 extern void screen_event_export_png(const char *s);
 extern void screen_event_display_png(const char *filename, double x, double y);
 extern void screen_event_display_surface(void *surface, double x, double y);

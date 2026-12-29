@@ -28,7 +28,7 @@
 #include "screen.h"
 #include "screen_results.h"
 
-#define NUM_FONTS 69
+#define NUM_FONTS SCREEN_NUM_FONTS
 #define NUM_OPS 29
 
 static char font_path[NUM_FONTS][32];

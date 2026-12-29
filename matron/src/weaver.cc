@@ -1143,24 +1143,12 @@ int _screen_text_extents(lua_State *l) {
     lua_check_num_args(1);
     const char *s = luaL_checkstring(l, 1);
 
-    screen_event_text_extents(s);
-    screen_results_wait();
-    union screen_results_data *data = screen_results_get();
-#if 1 // legacy API
-    lua_pushinteger(l, (int)data->text_extents.width);
-    lua_pushinteger(l, (int)data->text_extents.height);
-    screen_results_free();
+    int width;
+    int height;
+    screen_event_get_text_size(s, &width, &height);
+    lua_pushinteger(l, width);
+    lua_pushinteger(l, height);
     return 2;
-#else
-    lua_pushnumber(l, data->text_extents.x_bearing);
-    lua_pushnumber(l, data->text_extents.y_bearing);
-    lua_pushnumber(l, data->text_extents.width);
-    lua_pushnumber(l, data->text_extents.height);
-    lua_pushnumber(l, data->text_extents.x_advance);
-    lua_pushnumber(l, data->text_extents.y_advance);
-    event_data_free(ev);
-    return 6;
-#endif
 }
 
 /***
