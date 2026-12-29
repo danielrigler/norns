@@ -121,25 +121,28 @@ class teacher_t {
         return false;
     }
 
-    // draw something with cairo and keep it as a stamp relative to ox, oy.
-    // false if the stamp would not look the same
+    // draw something with cairo and keep it as a stamp relative to ox, oy. it
+    // is between the rows from and to. false if the stamp would not look the
+    // same
     template <typename Draw>
-    bool learn(stamp_t &stamp, int ox, int oy, Draw &&draw) {
-        std::fill_n(data, W * H, 0xff000000u);
+    bool learn(stamp_t &stamp, int ox, int oy, int from, int to, Draw &&draw) {
+        from = std::min(std::max(from, 0), H);
+        to = std::min(std::max(to, from), H);
+        std::fill_n(data + from * W, (to - from) * W, 0xff000000u);
         render(0xffffffffu, draw);
         stamp.x0 = stamp.y0 = 1 << 14;
         stamp.x1 = stamp.y1 = -(1 << 14);
         int top = H, bottom = 0;
-        for (int y = 0; y < H; ++y) {
+        for (int y = from; y < to; ++y) {
             const uint32_t *row = data + y * W;
             for (int x = 0; x < W;) {
                 const uint8_t cover = row[x] & 0xff;
-                const int from = x;
-                while (++x < W && row[x] == row[from]) {
+                const int start = x;
+                while (++x < W && row[x] == row[start]) {
                 }
                 if (cover != 0) {
-                    stamp.runs.push_back({(int16_t)(from - ox), (int16_t)(y - oy), (uint16_t)(x - from), cover});
-                    stamp.x0 = std::min(stamp.x0, from - ox);
+                    stamp.runs.push_back({(int16_t)(start - ox), (int16_t)(y - oy), (uint16_t)(x - start), cover});
+                    stamp.x0 = std::min(stamp.x0, start - ox);
                     stamp.x1 = std::max(stamp.x1, x - ox);
                     top = std::min(top, y);
                     bottom = y + 1;
@@ -395,7 +398,7 @@ class letters_t {
         g.bearing = e.x_bearing;
         g.width = e.width;
         g.ink = e.width != 0 && e.height != 0;
-        g.ok = teacher.learn(g.stamp, ox, oy, [&](cairo_t *cr) {
+        g.ok = teacher.learn(g.stamp, ox, oy, 0, H, [&](cairo_t *cr) {
             cairo_move_to(cr, ox + (phase & 0xff) / 256.0, oy + (phase >> 8) / 256.0);
             cairo_show_text(cr, text);
         });
@@ -526,7 +529,7 @@ class shapes_t {
         cairo_set_miter_limit(cr, style.miter);
         cairo_identity_matrix(cr);
         cairo_translate(cr, tx, ty);
-        s->ok = teacher.learn(s->stamp, ox, oy, [&](cairo_t *c) {
+        s->ok = teacher.learn(s->stamp, ox, oy, top, bottom, [&](cairo_t *c) {
             replay(c, ops);
             if (stroke) {
                 cairo_stroke(c);
@@ -563,6 +566,7 @@ class shapes_t {
     size_t runs = 0;
     uint32_t key[MAX_OPS * 13 + 16];
     int length = 0;
+    int top, bottom; // rows that the shape can touch
 
     void put(double v) {
         memcpy(key + length, &v, sizeof(v));
@@ -581,7 +585,7 @@ class shapes_t {
             put(style.miter);
         }
         const int start = length;
-        bool straight = true, aligned = true, joins = false, line = false;
+        bool straight = true, aligned = true, joins = false, line = false, tracked = true;
         int x = 0, y = 0, sx = 0, sy = 0;
         int minx = INT32_MAX, miny = INT32_MAX, maxx = INT32_MIN, maxy = INT32_MIN;
         for (const path_op_t &o : ops) {
@@ -597,6 +601,10 @@ class shapes_t {
             case 'L':
                 x += to_fixed(a[0]);
                 y += to_fixed(a[1]);
+                if (!tracked) {
+                    miny = INT32_MIN / 2;
+                    maxy = INT32_MAX / 2;
+                }
                 break;
             case 'r':
                 x = to_fixed(a[0] + tx);
@@ -606,14 +614,23 @@ class shapes_t {
                 key[length++] = 'z';
                 aligned = aligned && (x == sx || y == sy);
                 joins = true;
+                tracked = tracked && straight;
                 x = sx;
                 y = sy;
                 continue;
             default:
                 straight = false;
+                tracked = false;
                 key[length++] = o.type;
                 for (int i = 0; i < (o.type == 'a' ? 5 : 6); ++i) {
                     put(a[i]);
+                }
+                if (o.type == 'a') {
+                    miny = std::min(miny, to_fixed(a[1] + ty - fabs(a[2])));
+                    maxy = std::max(maxy, to_fixed(a[1] + ty + fabs(a[2])));
+                } else {
+                    miny = INT32_MIN / 2;
+                    maxy = INT32_MAX / 2;
                 }
                 continue;
             }
@@ -634,6 +651,7 @@ class shapes_t {
                 maxy = std::max(maxy, y + h);
                 joins = true;
             }
+            tracked = tracked || o.type == 'm' || o.type == 'l' || o.type == 'r';
             if (o.type == 'l' || o.type == 'L') {
                 aligned = aligned && (x == px || y == py);
                 joins = joins || line;
@@ -646,9 +664,13 @@ class shapes_t {
         }
         uint32_t head = stroke | (style.aa != 0) << 1 | style.cap << 2 | style.join << 4 | (uint32_t)ops.size() << 8;
         const bool sharp = style.join == CAIRO_LINE_JOIN_MITER && style.miter >= 2;
+        const double reach = stroke ? style.line_width * std::max(1.0, style.join == CAIRO_LINE_JOIN_MITER ? style.miter * 0.5 : 1.0) : 0;
+        const int margin = reach >= 0 && reach < 200 ? (int)(reach * 256) + 512 : 1 << 20;
+        top = std::max(miny, -(1 << 24)) - margin;
+        bottom = std::min(maxy, 1 << 24) + margin;
+        top >>= 8;
+        bottom = (bottom >> 8) + 1;
         if (straight && (!stroke || !joins || (aligned && sharp))) {
-            const double reach = stroke ? style.line_width * std::max(1.0, style.join == CAIRO_LINE_JOIN_MITER ? style.miter * 0.5 : 1.0) : 0;
-            const int margin = reach < 200 ? (int)(reach * 256) + 512 : 1 << 20;
             if (minx >= margin && miny >= margin && maxx <= W * 256 - margin && maxy <= H * 256 - margin) {
                 head |= 1 << 6;
                 ox = (int)key[start + 1] >> 8;
