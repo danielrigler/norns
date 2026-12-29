@@ -815,7 +815,7 @@ int _screen_font_size(lua_State *l) {
  * @tparam integer state, 0=off, 1=on
  */
 int _screen_aa(lua_State *l) {
-    lua_check_num_args(1);
+    lua_settop(l, 1);
     int x = (int)luaL_checkinteger(l, 1);
     screen_event_aa(x);
     lua_settop(l, 0);
@@ -880,7 +880,7 @@ int _screen_invert(lua_State *l) {
  * @tparam integer level, 0 (black) to 15 (white)
  */
 int _screen_level(lua_State *l) {
-    lua_check_num_args(1);
+    lua_settop(l, 1);
     int x = (int)luaL_checkinteger(l, 1);
     screen_event_level(x);
     lua_settop(l, 0);
@@ -893,7 +893,7 @@ int _screen_level(lua_State *l) {
  * @tparam integer width line width
  */
 int _screen_line_width(lua_State *l) {
-    lua_check_num_args(1);
+    lua_settop(l, 1);
     double x = luaL_checknumber(l, 1);
     screen_event_line_width(x);
     lua_settop(l, 0);
@@ -946,7 +946,7 @@ int _screen_miter_limit(lua_State *l) {
  * @param y
  */
 int _screen_move(lua_State *l) {
-    lua_check_num_args(2);
+    lua_settop(l, 2);
     double x = luaL_checknumber(l, 1);
     double y = luaL_checknumber(l, 2);
     screen_event_move(x, y);
@@ -961,7 +961,7 @@ int _screen_move(lua_State *l) {
  * @param y
  */
 int _screen_line(lua_State *l) {
-    lua_check_num_args(2);
+    lua_settop(l, 2);
     double x = luaL_checknumber(l, 1);
     double y = luaL_checknumber(l, 2);
     screen_event_line(x, y);
@@ -976,7 +976,7 @@ int _screen_line(lua_State *l) {
  * @param y
  */
 int _screen_move_rel(lua_State *l) {
-    lua_check_num_args(2);
+    lua_settop(l, 2);
     double x = luaL_checknumber(l, 1);
     double y = luaL_checknumber(l, 2);
     screen_event_move_rel(x, y);
@@ -991,7 +991,7 @@ int _screen_move_rel(lua_State *l) {
  * @param y
  */
 int _screen_line_rel(lua_State *l) {
-    lua_check_num_args(2);
+    lua_settop(l, 2);
     double x = (int)luaL_checknumber(l, 1);
     double y = (int)luaL_checknumber(l, 2);
     screen_event_line_rel(x, y);
@@ -1006,7 +1006,7 @@ int _screen_line_rel(lua_State *l) {
  * @param y
  */
 int _screen_curve(lua_State *l) {
-    lua_check_num_args(6);
+    lua_settop(l, 6);
     double x1 = luaL_checknumber(l, 1);
     double y1 = luaL_checknumber(l, 2);
     double x2 = luaL_checknumber(l, 3);
@@ -1025,7 +1025,7 @@ int _screen_curve(lua_State *l) {
  * @param y
  */
 int _screen_curve_rel(lua_State *l) {
-    lua_check_num_args(6);
+    lua_settop(l, 6);
     double x1 = luaL_checknumber(l, 1);
     double y1 = luaL_checknumber(l, 2);
     double x2 = luaL_checknumber(l, 3);
@@ -1044,7 +1044,7 @@ int _screen_curve_rel(lua_State *l) {
  * @param y
  */
 int _screen_arc(lua_State *l) {
-    lua_check_num_args(5);
+    lua_settop(l, 5);
     double x = luaL_checknumber(l, 1);
     double y = luaL_checknumber(l, 2);
     double r = luaL_checknumber(l, 3);
@@ -1062,7 +1062,7 @@ int _screen_arc(lua_State *l) {
  * @param y
  */
 int _screen_rect(lua_State *l) {
-    lua_check_num_args(4);
+    lua_settop(l, 4);
     double x = luaL_checknumber(l, 1);
     double y = luaL_checknumber(l, 2);
     double w = luaL_checknumber(l, 3);
@@ -1077,7 +1077,7 @@ int _screen_rect(lua_State *l) {
  * @function s_stroke
  */
 int _screen_stroke(lua_State *l) {
-    lua_check_num_args(0);
+    lua_settop(l, 0);
     screen_event_stroke();
     lua_settop(l, 0);
     return 0;
@@ -1088,7 +1088,7 @@ int _screen_stroke(lua_State *l) {
  * @function s_fill
  */
 int _screen_fill(lua_State *l) {
-    lua_check_num_args(0);
+    lua_settop(l, 0);
     screen_event_fill();
     lua_settop(l, 0);
     return 0;
@@ -1100,7 +1100,7 @@ int _screen_fill(lua_State *l) {
  * @tparam string text test to print
  */
 int _screen_text(lua_State *l) {
-    lua_check_num_args(1);
+    lua_settop(l, 1);
     const char *s = luaL_checkstring(l, 1);
     screen_event_text(s);
     lua_settop(l, 0);
@@ -1111,7 +1111,7 @@ int _screen_text(lua_State *l) {
  * screen: right-justified text
  */
 int _screen_text_right(lua_State *l) {
-    lua_check_num_args(1);
+    lua_settop(l, 1);
     const char *s = luaL_checkstring(l, 1);
     screen_event_text_right(s);
     lua_settop(l, 0);
@@ -1122,7 +1122,7 @@ int _screen_text_right(lua_State *l) {
  * screen: center-justified text
  */
 int _screen_text_center(lua_State *l) {
-    lua_check_num_args(1);
+    lua_settop(l, 1);
     const char *s = luaL_checkstring(l, 1);
     screen_event_text_center(s);
     lua_settop(l, 0);
@@ -1146,7 +1146,7 @@ int _screen_text_trim(lua_State *l) {
  * @function s_clear
  */
 int _screen_clear(lua_State *l) {
-    lua_check_num_args(0);
+    lua_settop(l, 0);
     screen_event_clear();
     lua_settop(l, 0);
     return 0;
@@ -1157,7 +1157,7 @@ int _screen_clear(lua_State *l) {
  * @function s_close
  */
 int _screen_close(lua_State *l) {
-    lua_check_num_args(0);
+    lua_settop(l, 0);
     screen_event_close_path();
     lua_settop(l, 0);
     return 0;

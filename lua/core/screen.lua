@@ -82,18 +82,22 @@ Screen.update = Screen.update_default
 
 --- enable/disable anti-aliasing.
 -- @param state on(1) or off(0)
-Screen.aa = function(state) _norns.screen_aa(state) end
+-- @function aa
+Screen.aa = _norns.screen_aa
 
 --- clear.
-Screen.clear = function() _norns.screen_clear() end
+-- @function clear
+Screen.clear = _norns.screen_clear
 
 --- set level (color/brightness).
 -- @tparam number value 0-15 (0=off, 15=white)
-Screen.level = function(value) _norns.screen_level(value) end
+-- @function level
+Screen.level = _norns.screen_level
 
 --- set line width.
 -- @tparam number w line width (in pixels, floats permitted)
-Screen.line_width = function(w) _norns.screen_line_width(w) end
+-- @function line_width
+Screen.line_width = _norns.screen_line_width
 
 --- set line cap style.
 -- @param style line cap style string ("butt", "round" or "square"). default is "butt".
@@ -116,22 +120,26 @@ end
 --- move drawing position.
 -- @tparam number x position x
 -- @tparam number y position y
-Screen.move = function(x, y) _norns.screen_move(x, y) end
+-- @function move
+Screen.move = _norns.screen_move
 
 --- move drawing position relative to current position.
 -- @tparam number x relative position x
 -- @tparam number y relative position y
-Screen.move_rel = function(x, y) _norns.screen_move_rel(x, y) end
+-- @function move_rel
+Screen.move_rel = _norns.screen_move_rel
 
 --- draw line to specified point.
 -- @tparam number x destination x
 -- @tparam number y destination y
-Screen.line = function(x,y) _norns.screen_line(x,y) end
+-- @function line
+Screen.line = _norns.screen_line
 
 --- draw line to specified point relative to current position.
 -- @tparam number x relative destination x
 -- @tparam number y relative destination y
-Screen.line_rel = function(x, y) _norns.screen_line_rel(x, y) end
+-- @function line_rel
+Screen.line_rel = _norns.screen_line_rel
 
 --- draw arc.
 -- @tparam number x circle center x
@@ -139,7 +147,8 @@ Screen.line_rel = function(x, y) _norns.screen_line_rel(x, y) end
 -- @tparam number r radius
 -- @tparam number angle1 start angle
 -- @tparam number angle2 end angle
-Screen.arc = function(x, y, r, angle1, angle2) _norns.screen_arc(x, y, r, angle1, angle2) end
+-- @function arc
+Screen.arc = _norns.screen_arc
 
 --- draw circle.
 -- @tparam number x origin x
@@ -152,7 +161,8 @@ Screen.circle = function(x, y, r) _norns.screen_circle(x, y, r) end
 -- @tparam number y y position
 -- @tparam number w width
 -- @tparam number h height
-Screen.rect = function(x, y, w, h) _norns.screen_rect(x, y, w, h) end
+-- @function rect
+Screen.rect = _norns.screen_rect
 
 --- draw curve (cubic Bézier spline).
 -- @tparam number x1 handle 1 x
@@ -161,7 +171,8 @@ Screen.rect = function(x, y, w, h) _norns.screen_rect(x, y, w, h) end
 -- @tparam number y2 handle 2 y
 -- @tparam number x3 destination x
 -- @tparam number y3 destination y
-Screen.curve = function(x1, y1, x2, y2, x3, y3) _norns.screen_curve(x1, y1, x2, y2, x3, y3) end
+-- @function curve
+Screen.curve = _norns.screen_curve
 
 --- draw curve (cubic Bézier spline) relative coordinates.
 -- @tparam number x1 handle 1 x
@@ -170,29 +181,34 @@ Screen.curve = function(x1, y1, x2, y2, x3, y3) _norns.screen_curve(x1, y1, x2, 
 -- @tparam number y2 handle 2 y
 -- @tparam number x3 relative destination x
 -- @tparam number y3 relative destination y
-Screen.curve_rel = function(x1, y1, x2, y2, x3, y3) _norns.screen_curve_rel(x1, y1, x2, y2, x3, y3) end
+-- @function curve_rel
+Screen.curve_rel = _norns.screen_curve_rel
 
 --- close current path.
-Screen.close = function() _norns.screen_close() end
+-- @function close
+Screen.close = _norns.screen_close
 
 --- stroke current path.
 -- uses currently selected color.
 -- after this call the current path will be cleared, so the 'relative' functions
 -- (`move_rel`, `line_rel` and `curve_rel`) won't work - use their absolute
 -- alternatives instead.
-Screen.stroke = function() _norns.screen_stroke() end
+-- @function stroke
+Screen.stroke = _norns.screen_stroke
 
 --- fill current path.
 -- uses currently selected color.
 -- after this call the current path will be cleared, so the 'relative' functions
 -- (`move_rel`, `line_rel` and `curve_rel`) won't work - use their absolute
 -- alternatives instead.
-Screen.fill = function() _norns.screen_fill() end
+-- @function fill
+Screen.fill = _norns.screen_fill
 
 --- draw text (left aligned).
 -- uses currently selected font.
 -- @tparam string str : text to write
-Screen.text = function(str) _norns.screen_text(str) end
+-- @function text
+Screen.text = _norns.screen_text
 
 --- draw left-aligned text, trimmed to specified width.
 -- (characters are removed from end of string until it fits.)
@@ -212,12 +228,14 @@ Screen.text_rotate = function(x, y, str, degrees) _norns.screen_text_rotate(x, y
 --- draw text, right aligned.
 -- uses currently selected font
 -- @tparam string str : text to write.
-Screen.text_right = function(str) _norns.screen_text_right(str) end
+-- @function text_right
+Screen.text_right = _norns.screen_text_right
 
 --- draw text, center aligned.
 -- uses currently selected font.
 -- @tparam string str : text to write
-Screen.text_center = function(str) _norns.screen_text_center(str) end
+-- @function text_center
+Screen.text_center = _norns.screen_text_center
 
 --- draw text, center aligned, and rotated.
 -- uses currently selected font.

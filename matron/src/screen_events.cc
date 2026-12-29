@@ -19,11 +19,16 @@
 #define SCREEN_Q_MASK (SCREEN_Q_SIZE - 1)
 #define SCREEN_Q_WAKE 64
 #define SCREEN_BATCH_SIZE 64
+#define SCREEN_Q_FULL (SCREEN_Q_SIZE - 2 * SCREEN_Q_WAKE)
 
 static struct screen_event_data screen_q[SCREEN_Q_SIZE];
 static int screen_q_wr = 0;
 static int screen_q_rd = 0;
 static bool screen_q_ready = false;
+// the next slot to fill and the number of filled slots that the screen thread
+// does not know about yet. only used by the lua thread
+static int screen_q_next = 0;
+static int screen_q_unpublished = 0;
 
 // text settings after all queued events. text sizes are only remembered
 // while these are known: on the main surface and without rotation
@@ -106,22 +111,24 @@ static bool screen_event_flushes(int type) {
     }
 }
 
-// call from any thread; locks Q (blocking)
+// call from the lua thread. locks Q (blocking) once per batch
 void screen_event_data_push(struct screen_event_data *src) {
-    bool wake = screen_event_flushes(src->type);
+    const bool flush = screen_event_flushes(src->type);
+    screen_event_data_move(&screen_q[screen_q_next], src);
+    screen_q_next = (screen_q_next + 1) & SCREEN_Q_MASK;
+    if (++screen_q_unpublished < SCREEN_Q_WAKE && !flush) {
+        return;
+    }
+    screen_q_unpublished = 0;
     pthread_mutex_lock(&screen_q_lock);
-    struct screen_event_data *dst = &(screen_q[screen_q_wr]);
-    screen_event_data_move(dst, src);
-    screen_q_wr = (screen_q_wr + 1) & SCREEN_Q_MASK;
-    // if these indices become equal here, we've filled the queue
-    if (screen_q_wr == screen_q_rd) {
+    screen_q_wr = screen_q_next;
+    if (((screen_q_wr - screen_q_rd) & SCREEN_Q_MASK) >= SCREEN_Q_FULL) {
         // TODO: post some kind of error to lua?
         fprintf(stderr, "warning: screen event Q full! \n");
         screen_events_emergency_clear();
-        wake = true;
+        screen_q_next = screen_q_wr;
     }
-    wake = wake || ((screen_q_wr - screen_q_rd) & SCREEN_Q_MASK) >= SCREEN_Q_WAKE;
-    if (wake && !screen_q_ready) {
+    if (!screen_q_ready) {
         screen_q_ready = true;
         pthread_cond_signal(&screen_q_nonempty);
     }
