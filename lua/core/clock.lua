@@ -7,6 +7,9 @@
 
 local clock = {}
 
+local _norns = _norns
+local resume, status = coroutine.resume, coroutine.status
+
 clock.threads = {}
 
 local clock_id_counter = 1
@@ -59,9 +62,9 @@ end
 clock.resume = function(coro_id, ...)
   local coro = clock.threads[coro_id]
 
-  local result, mode, time, offset = coroutine.resume(coro, ...)
+  local result, mode, time, offset = resume(coro, ...)
 
-  if coroutine.status(coro) == "dead" then
+  if status(coro) == "dead" then
     if result then
       clock.cancel(coro_id)
     else

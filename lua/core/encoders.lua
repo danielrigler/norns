@@ -71,10 +71,11 @@ encoders.process_with_accel = function(n,d)
     elseif diff < 0.03 then d = d*2
     end
   end
-  encoders.tick[n] = encoders.tick[n] + d
-  if math.abs(encoders.tick[n]) >= encoders.sens[n] then
-    local val = encoders.tick[n] / encoders.sens[n]
-		val = (val > 0) and math.floor(val) or math.ceil(val)
+  local tick, sens = encoders.tick[n] + d, encoders.sens[n]
+  encoders.tick[n] = tick
+  if tick >= sens or -tick >= sens then
+    local val = tick / sens
+    val = (val > 0) and math.floor(val) or math.ceil(val)
     encoders.callback(n,val)
     encoders.tick[n] = math.fmod(encoders.tick[n],encoders.sens[n])
     screen.ping()

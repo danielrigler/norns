@@ -62,14 +62,21 @@ end
 -- engine callback handlers
 function Audio.tape._on_status(play_state, play_pos_s, play_len_s, rec_state, rec_pos_s, loop_enabled)
   local current_state = Audio.tape.get_state()
+  local play, rec = current_state.play, current_state.rec
 
-  local next_play = tab.gather(current_state.play, {})
+  if next(tape_state._observers) == nil
+      and play.state == play_state and play.pos == play_pos_s and play.len == play_len_s
+      and play.loop == (loop_enabled ~= 0) and rec.state == rec_state and rec.pos == rec_pos_s then
+    return
+  end
+
+  local next_play = tab.gather(play, {})
   next_play.state = play_state
   next_play.pos = play_pos_s
   next_play.len = play_len_s
   next_play.loop = (loop_enabled ~= 0)
 
-  local next_rec = tab.gather(current_state.rec, {})
+  local next_rec = tab.gather(rec, {})
   next_rec.state = rec_state
   next_rec.pos = rec_pos_s
 
