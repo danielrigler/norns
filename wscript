@@ -57,13 +57,16 @@ def configure(conf):
 
     conf.env.append_unique('CFLAGS', ['-std=gnu11', '-Wall', '-Wextra', '-Werror'])
     conf.env.append_unique('CFLAGS', ['-g'])
-    conf.env.append_unique('CXXFLAGS', ['-std=c++14'])
+    #conf.env.append_unique('CXXFLAGS', ['-std=c++14', '-faligned-new'])
+    conf.env.append_unique('CXXFLAGS', ['-std=c++17', '-faligned-new'])
     conf.define('_GNU_SOURCE', 1)
 
     conf.check_cfg(package='alsa', args=['--cflags', '--libs'])
     conf.check_cfg(package='libudev', args=['--cflags', '--libs'])
     conf.check_cfg(package='libevdev', args=['--cflags', '--libs'])
     conf.check_cfg(package='libgpiod', args=['--cflags', '--libs'])
+    conf.check_cfg(package='glib-2.0', args=['--cflags', '--libs'],
+        uselib_store='GLIB', define_name='HAVE_GLIB')
     conf.check_cfg(package='liblo', args=['--cflags', '--libs'])
     conf.check_cfg(package='cairo', args=['--cflags', '--libs'])
     conf.check_cfg(package='cairo-ft', args=['--cflags', '--libs'])
@@ -92,6 +95,33 @@ def configure(conf):
         mandatory=True,
         lib='atomic',
         uselib_store='ATOMIC')
+
+    is_arm64 = conf.check_cc(
+        fragment='''
+        #if !defined(__aarch64__) && !defined(_M_ARM64)
+        #error Not ARM64
+        #endif
+        int main() { return 0; }
+        ''',
+        msg='Checking for ARM64 architecture',
+        mandatory=False
+    )
+
+    is_arm32 = conf.check_cc(
+        fragment='''
+        #if !defined(__arm__) && !defined(_M_ARM)
+        #error Not ARM32
+        #endif
+        int main() { return 0; }
+        ''',
+        msg='Checking for ARM32 architecture',
+        mandatory=False
+    )
+
+    if is_arm64:
+        conf.env.TARGET_ARCH = 'arm64'
+    elif is_arm32:
+        conf.env.TARGET_ARCH = 'arm32'
 
     if conf.options.desktop:
         conf.check_cfg(package='sdl2', args=['--cflags', '--libs'])
