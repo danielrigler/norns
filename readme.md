@@ -1,10 +1,12 @@
 # norns, performance fork
 
-unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), modified by Daniel Rigler since december 2026. based on v3.0.2. for the official version and for support, use the original.
+unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), modified by Daniel Rigler since december 2026. based on v3.0.2 plus the changes in monome main up to 23 december 2026. for the official version and for support, use the original.
 
 **what is different**
 - softcut, mixer, reverb and compressor use less cpu
 - screen refresh is a steady 60 Hz, drawing causes far fewer thread switches
+- whole-pixel rects are drawn directly
+- clock events fire closer to their due time, with fewer thread wakeups
 - faster param lookups in lua
 - supercollider pitch trackers run only when polled
 - fast encoder turns no longer lose steps
@@ -18,10 +20,18 @@ git clone --recursive -b perf https://github.com/danielrigler/norns.git norns-pe
 cd norns-perf
 ./waf configure --release && ./waf build --release -j2
 ./build/norns/norns --check
-cd ~ && mv norns norns-stock && mv norns-perf norns
+cd ~ && mv -T norns norns-stock && mv -T norns-perf norns
 sudo reboot
 ```
 to go back, swap the two folders again. a system update from the norns menu replaces this version with the official one.
+
+**update on norns**
+```
+cd ~/norns
+git pull && git submodule update --init --recursive
+./waf configure --release && ./waf build --release -j2
+./build/norns/norns --check && sudo reboot
+```
 
 **follow a new norns version** (v3.0.3 as an example)
 ```
