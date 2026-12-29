@@ -187,10 +187,18 @@ void event_post_screen_refresh(void) {
     }
 }
 
+static bool events_pending(void) {
+    pthread_mutex_lock(&evq.lock);
+    const bool pending = evq.size > 0;
+    pthread_mutex_unlock(&evq.lock);
+    return pending;
+}
+
 // main loop to read events!
 void event_loop(void) {
     union event_data *ev;
     while (!quit) {
+        w_collect_garbage(events_pending);
         pthread_mutex_lock(&evq.lock);
         // while() because contention may produce spurious wakeup
         while (evq.size == 0) {

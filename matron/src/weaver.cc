@@ -702,6 +702,35 @@ void w_post_startup(void) {
     l_report(lvm, l_docall(lvm, 0, 0));
 }
 
+static bool gc_collecting = false;
+static int gc_base_kb = 0;
+
+static int gc_step_while_idle(lua_State *l) {
+    bool (**busy)(void) = (bool (**)(void))lua_touserdata(l, 1);
+    while (gc_collecting && !(*busy)()) {
+        if (lua_gc(l, LUA_GCSTEP, 0)) {
+            gc_collecting = false;
+            gc_base_kb = lua_gc(l, LUA_GCCOUNT, 0);
+        }
+    }
+    return 0;
+}
+
+void w_collect_garbage(bool (*busy)(void)) {
+    const int kb = lua_gc(lvm, LUA_GCCOUNT, 0);
+    if (kb < gc_base_kb) {
+        gc_base_kb = kb;
+    }
+    if (!gc_collecting && kb > gc_base_kb + gc_base_kb / 2) {
+        gc_collecting = true;
+    }
+    if (gc_collecting && lua_gc(lvm, LUA_GCISRUNNING, 0)) {
+        lua_pushcfunction(lvm, gc_step_while_idle);
+        lua_pushlightuserdata(lvm, &busy);
+        l_report(lvm, l_docall(lvm, 1, 0));
+    }
+}
+
 void w_deinit(void) {
     fprintf(stderr, "shutting down lua vm\n");
     lua_close(lvm);
