@@ -53,13 +53,24 @@ def build_lua(bld):
             cflags += ['-mfpu=neon-fp-armv8', '-mfloat-abi=hard']
         if bld.env.TARGET_ARCH in ('arm32', 'arm64'):
             cflags += ['-mcpu=cortex-a53', '-mtune=cortex-a53']
+    defines = ['LUA_COMPAT_5_2', 'LUA_USE_POSIX', 'LUA_USE_DLOPEN']
+    # keep one dispatch jump per instruction in the interpreter loop
     bld.objects(features='c',
-        source=bld.path.ant_glob('lua/*.c'),
+        source='lua/lvm.c',
+        target='lua-vm',
+        includes=['lua'],
+        cflags=cflags + ['-fno-gcse', '-fno-crossjumping'],
+        defines=defines,
+        name='LUA_VM'
+    )
+    bld.objects(features='c',
+        source=bld.path.ant_glob('lua/*.c', excl='lua/lvm.c'),
         target='lua',
         includes=['lua'],
         export_includes=['lua'],
+        use='LUA_VM',
         cflags=cflags,
-        defines=['LUA_COMPAT_5_2', 'LUA_USE_POSIX', 'LUA_USE_DLOPEN'],
+        defines=defines,
         name='LUA'
     )
 

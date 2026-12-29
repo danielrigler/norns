@@ -50,22 +50,31 @@
 #define luaV_rawequalobj(t1,t2)		luaV_equalobj(NULL,t1,t2)
 
 
+#if defined(__GNUC__)
+#define l_likely(x)	__builtin_expect((x) != 0, 1)
+#define l_unlikely(x)	__builtin_expect((x) != 0, 0)
+#define l_noinline	__attribute__((noinline))
+#else
+#define l_likely(x)	(x)
+#define l_unlikely(x)	(x)
+#define l_noinline
+#endif
+
+
 static inline const TValue *luaV_getshortstr (Table *t, const TString *key) {
-  Node *n = gnode(t, lmod(key->hash, sizenode(t)));
-  for (;;) {
-    int nx;
-    if (ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == key)
-      return gval(n);
-    nx = gnext(n);
+  Node *n = gnode(t, key->hash & ~(~0u << t->lsizenode));
+  while (l_unlikely(!(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == key))) {
+    int nx = gnext(n);
     if (nx == 0)
       return luaO_nilobject;
     n += nx;
   }
+  return gval(n);
 }
 
 
 static inline const TValue *luaV_rawget (Table *t, const TValue *key) {
-  if (ttisshrstring(key))
+  if (l_likely(ttisshrstring(key)))
     return luaV_getshortstr(t, tsvalue(key));
   if (ttisinteger(key) && l_castS2U(ivalue(key)) - 1u < t->sizearray)
     return &t->array[(unsigned int)ivalue(key) - 1];
@@ -81,10 +90,10 @@ static inline const TValue *luaV_rawget (Table *t, const TValue *key) {
 ** 'f' is the raw get function to use.
 */
 #define luaV_fastget(L,t,k,slot,f) \
-  (!ttistable(t)  \
+  (l_unlikely(!ttistable(t))  \
    ? (slot = NULL, 0)  /* not a table; 'slot' is NULL and result is 0 */  \
    : (slot = f(hvalue(t), k),  /* else, do raw access */  \
-      !ttisnil(slot)))  /* result not nil? */
+      l_likely(!ttisnil(slot))))  /* result not nil? */
 
 /*
 ** standard implementation for 'gettable'
@@ -103,10 +112,10 @@ static inline const TValue *luaV_rawget (Table *t, const TValue *key) {
 ** call is not creating a new entry.
 */
 #define luaV_fastset(L,t,k,slot,f,v) \
-  (!ttistable(t) \
+  (l_unlikely(!ttistable(t)) \
    ? (slot = NULL, 0) \
    : (slot = f(hvalue(t), k), \
-     ttisnil(slot) ? 0 \
+     l_unlikely(ttisnil(slot)) ? 0 \
      : (luaC_barrierback(L, hvalue(t), v), \
         setobj2t(L, cast(TValue *,slot), v), \
         1)))
