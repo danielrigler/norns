@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <semaphore.h>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -25,10 +26,12 @@ class Poll {
         std::ostringstream os;
         os << "/poll/" << name;
         path = os.str();
+        sem_init(&sem, 0, 0);
     }
 
     ~Poll() {
         stop();
+        sem_destroy(&sem);
     }
 
     void setCallback(Callback c) {
@@ -44,6 +47,10 @@ class Poll {
             while (!shouldStop) {
                 this->cb(path.c_str());
 
+                if (period == 0) {
+                    sem_wait(&sem);
+                    continue;
+                }
                 std::unique_lock<std::mutex> lock(mtx);
                 // use cv.wait_for so that shouldStop can trigger with true immediately.
                 cv.wait_for(lock, std::chrono::milliseconds(period.load()), [this] {
@@ -60,10 +67,21 @@ class Poll {
                 shouldStop = true;
             }
             cv.notify_all();
+            sem_post(&sem);
             th.join();
         }
     }
 
+    bool isRunning() const {
+        return !shouldStop;
+    }
+
+    // wake up a poll with period 0. can be called from the audio thread
+    void trigger() {
+        sem_post(&sem);
+    }
+
+    // a period of 0 means the poll runs only when triggered
     void setPeriod(int ms) {
         period = ms;
     }
@@ -76,6 +94,7 @@ class Poll {
     std::string path;
     std::mutex mtx;
     std::condition_variable cv;
+    sem_t sem;
 };
 
 #endif // CRONE_POLL_H

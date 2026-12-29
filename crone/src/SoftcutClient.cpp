@@ -29,11 +29,11 @@ static inline void clamp(float &x, const float min, const float max) {
 
 crone::SoftcutClient::SoftcutClient()
     : Client<2, 2>("softcut") {
-    for (unsigned int i = 0; i < NumVoices; ++i) {
-        cut.setVoiceBuffer(i, buf[i & 1], BufFrames);
-    }
     bufIdx[0] = BufDiskWorker::registerBuffer(buf[0], BufFrames);
     bufIdx[1] = BufDiskWorker::registerBuffer(buf[1], BufFrames);
+    for (unsigned int i = 0; i < NumVoices; ++i) {
+        setVoiceBuffer(i, i & 1);
+    }
 
     phasePoll = std::make_unique<Poll>("softcut/phase");
     phasePoll->setCallback([this](const char *path) {
@@ -43,7 +43,7 @@ crone::SoftcutClient::SoftcutClient()
             }
         }
     });
-    phasePoll->setPeriod(1);
+    phasePoll->setPeriod(0);
 }
 
 void crone::SoftcutClient::process(jack_nframes_t numFrames) {
@@ -58,6 +58,17 @@ void crone::SoftcutClient::process(jack_nframes_t numFrames) {
     }
     mixOutput(numFrames);
     mix.copyTo(sink[0], numFrames);
+    if (phasePoll->isRunning()) {
+        bool moved = false;
+        for (int v = 0; v < NumVoices; ++v) {
+            const softcut::phase_t phase = cut.getQuantPhase(v);
+            moved = moved || phase != lastPhase[v];
+            lastPhase[v] = phase;
+        }
+        if (moved) {
+            phasePoll->trigger();
+        }
+    }
 }
 
 void crone::SoftcutClient::setSampleRate(jack_nframes_t sr) {
@@ -238,7 +249,7 @@ void crone::SoftcutClient::handleCommand(Commands::CommandPacket *p) {
         break;
     case Commands::Id::SET_CUT_BUFFER:
         clamp(idx_1, NumBuffers - 1);
-        cut.setVoiceBuffer(idx_0, buf[idx_1], BufFrames);
+        setVoiceBuffer(idx_0, idx_1);
         break;
     default:;
         ;
@@ -247,7 +258,7 @@ void crone::SoftcutClient::handleCommand(Commands::CommandPacket *p) {
 
 void crone::SoftcutClient::reset() {
     for (int v = 0; v < NumVoices; ++v) {
-        cut.setVoiceBuffer(v, buf[v % 2], BufFrames);
+        setVoiceBuffer(v, v % 2);
         outLevel[v].setTarget(0.f);
         outLevel->setTime(0.001);
         outPan[v].setTarget(0.5f);

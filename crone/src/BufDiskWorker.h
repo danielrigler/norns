@@ -15,15 +15,18 @@
 #ifndef CRONE_BUFMANAGER_H
 #define CRONE_BUFMANAGER_H
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <queue>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace crone {
 // class for asynchronous management of mono audio buffers
@@ -60,6 +63,7 @@ class BufDiskWorker {
     struct BufDesc {
         float *data;
         size_t frames;
+        std::vector<uint8_t> dirty;
     };
     static std::queue<Job> jobQ;
     static std::mutex qMut;
@@ -93,6 +97,11 @@ class BufDiskWorker {
     // returns index to be used in work requests
     static int registerBuffer(float *data, size_t frames);
 
+    // flags for the parts of a buffer that need clearing, see softcut/Types.h
+    static uint8_t *dirtyFlags(size_t idx) {
+        return bufs[idx].dirty.data();
+    }
+
     // clear a portion of a mono buffer
     static void requestClear(size_t idx, float start = 0, float dur = -1);
 
@@ -123,6 +132,8 @@ class BufDiskWorker {
 
   private:
     static void workLoop();
+
+    static void markDirty(BufDesc &buf, size_t frStart, size_t frDur);
 
     static void clearBuffer(BufDesc &buf, float start = 0, float dur = -1);
 

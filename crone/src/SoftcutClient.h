@@ -51,11 +51,16 @@ class SoftcutClient : public Client<2, 2> {
     // enabled flags
     bool enabled[NumVoices];
     softcut::phase_t quantPhase[NumVoices];
+    softcut::phase_t lastPhase[NumVoices] = {};
     float bufDur;
 
     std::unique_ptr<Poll> phasePoll;
 
   private:
+    void setVoiceBuffer(int voice, int chan) {
+        cut.setVoiceBuffer(voice, buf[chan], BufFrames, BufDiskWorker::dirtyFlags(bufIdx[chan]));
+    }
+
     void process(jack_nframes_t numFrames) override;
     void setSampleRate(jack_nframes_t) override;
     inline size_t secToFrame(float sec) {

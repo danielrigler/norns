@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "BufDiskWorker.h"
+#include "softcut/Types.h"
 
 using namespace crone;
 
@@ -39,6 +40,7 @@ int BufDiskWorker::registerBuffer(float *data, size_t frames) {
     int n = numBufs++;
     bufs[n].data = data;
     bufs[n].frames = frames;
+    bufs[n].dirty.assign((frames >> softcut::DirtyShift) + 1, 1);
     return n;
 }
 
@@ -175,8 +177,22 @@ void BufDiskWorker::clearBuffer(BufDesc &buf, float start, float dur) {
         frB = frA + secToFrame(dur);
     }
     clamp(frB, buf.frames);
-    for (size_t i = frA; i < frB; ++i) {
-        buf.data[i] = 0.f;
+    constexpr size_t chunk = 1 << softcut::DirtyShift;
+    while (frA < frB) {
+        const size_t c = frA >> softcut::DirtyShift;
+        const size_t next = std::min(frB, (c + 1) * chunk);
+        const bool whole = next - frA == chunk;
+        uint8_t *flag = &buf.dirty[c];
+        if (whole ? __atomic_exchange_n(flag, 0, __ATOMIC_SEQ_CST) : __atomic_load_n(flag, __ATOMIC_SEQ_CST)) {
+            std::fill(buf.data + frA, buf.data + next, 0.f);
+        }
+        frA = next;
+    }
+}
+
+void BufDiskWorker::markDirty(BufDesc &buf, size_t frStart, size_t frDur) {
+    for (size_t c = frStart >> softcut::DirtyShift; frDur > 0 && c <= (frStart + frDur - 1) >> softcut::DirtyShift; ++c) {
+        __atomic_store_n(&buf.dirty[c], 1, __ATOMIC_SEQ_CST);
     }
 }
 
@@ -212,6 +228,7 @@ void BufDiskWorker::clearBufferWithFade(BufDesc &buf, float start, float dur,
         preserve = 0.f;
     }
 
+    markDirty(buf, frStart, frDur);
     float zero = 0.f;
     copyLoop(buf.data + frStart,
              &zero,
@@ -235,6 +252,7 @@ void BufDiskWorker::copyBuffer(BufDesc &buf0, BufDesc &buf1,
         frDur = secToFrame(dur);
     }
     clamp(frDur, buf1.frames - frDstStart);
+    markDirty(buf1, frDstStart, frDur);
 
     if (preserve > 1.f) {
         preserve = 1.f;
@@ -312,6 +330,33 @@ void BufDiskWorker::copyLoop(float *dst, const float *src,
     }
 }
 
+// read a file front to back, one call to `write` per frame.
+// past the end of the file, zeros fill up the last block
+template <typename Write>
+static void readFrames(SndfileHandle &file, size_t frSrc, size_t frDur, Write &&write) {
+    constexpr size_t blockFrames = 1024;
+    const size_t channels = file.channels();
+    const size_t avail = file.frames() - frSrc;
+    size_t total = std::min(frDur / blockFrames, avail / blockFrames + 1) * blockFrames;
+    if (total <= avail) {
+        total += std::min(frDur - total, std::min(blockFrames, avail - total + 1));
+    }
+    if (file.seek(frSrc, SF_SEEK_SET) == -1) {
+        std::cerr << "error seeking to frame: " << frSrc << "; aborting read" << std::endl;
+        return;
+    }
+    std::vector<float> io(blockFrames * channels);
+    while (total > 0) {
+        const size_t n = std::min(total, blockFrames);
+        const size_t got = std::max<sf_count_t>(file.readf(io.data(), n), 0);
+        std::fill(io.begin() + got * channels, io.end(), 0.f);
+        for (size_t i = 0; i < n; ++i) {
+            write(&io[i * channels]);
+        }
+        total -= n;
+    }
+}
+
 void BufDiskWorker::readBufferMono(const std::string &path, BufDesc &buf,
                                    float startSrc, float startDst, float dur, int chanSrc, float preserve, float mix) noexcept {
     SndfileHandle file(path);
@@ -336,43 +381,18 @@ void BufDiskWorker::readBufferMono(const std::string &path, BufDesc &buf,
         frDur = maxDurSrc > maxDurDst ? maxDurDst : maxDurSrc;
     } else {
         frDur = secToFrame(dur);
+        clamp(frDur, bufFrames - frDst);
     }
 
     auto numSrcChan = file.channels();
     chanSrc = std::min(numSrcChan - 1, std::max(0, chanSrc));
 
-    auto *ioBuf = new float[numSrcChan * ioBufFrames];
-    size_t numBlocks = frDur / ioBufFrames;
-    size_t rem = frDur - (numBlocks * ioBufFrames);
-    std::cout << "file contains " << file.frames() << " frames" << std::endl;
-    std::cout << "reading " << numBlocks << " blocks and " << rem << " remainder frames..." << std::endl;
-    for (size_t block = 0; block < numBlocks; ++block) {
-        int res = file.seek(frSrc, SF_SEEK_SET);
-        if (res == -1) {
-            std::cerr << "error seeking to frame: " << frSrc << "; aborting read" << std::endl;
-            goto cleanup;
-        }
-        file.readf(ioBuf, ioBufFrames);
-        for (int fr = 0; fr < ioBufFrames; ++fr) {
-            buf.data[frDst] = buf.data[frDst] * preserve + ioBuf[fr * numSrcChan + chanSrc] * mix;
-            frDst++;
-        }
-        frSrc += ioBufFrames;
-    }
-    for (size_t i = 0; i < rem; ++i) {
-        int res = file.seek(frSrc, SF_SEEK_SET);
-
-        if (res == -1) {
-            std::cerr << "error seeking to frame: " << frSrc << "; aborting read" << std::endl;
-            goto cleanup;
-        }
-        file.read(ioBuf, numSrcChan);
-        buf.data[frDst] = buf.data[frDst] * preserve + ioBuf[chanSrc] * mix;
+    markDirty(buf, frDst, frDur);
+    std::cout << "file contains " << file.frames() << " frames, reading " << frDur << std::endl;
+    readFrames(file, frSrc, frDur, [&](const float *src) {
+        buf.data[frDst] = buf.data[frDst] * preserve + src[chanSrc] * mix;
         frDst++;
-        frSrc++;
-    }
-cleanup:
-    delete[] ioBuf;
+    });
 }
 
 void BufDiskWorker::readBufferStereo(const std::string &path, BufDesc &buf0, BufDesc &buf1,
@@ -400,6 +420,7 @@ void BufDiskWorker::readBufferStereo(const std::string &path, BufDesc &buf0, Buf
         frDur = maxDurSrc > maxDurDst ? maxDurDst : maxDurSrc;
     } else {
         frDur = secToFrame(dur);
+        clamp(frDur, bufFrames - frDst);
     }
 
     auto numSrcChan = file.channels();
@@ -408,39 +429,13 @@ void BufDiskWorker::readBufferStereo(const std::string &path, BufDesc &buf0, Buf
         return;
     }
 
-    auto *ioBuf = new float[numSrcChan * ioBufFrames];
-
-    size_t numBlocks = frDur / ioBufFrames;
-    size_t rem = frDur - (numBlocks * ioBufFrames);
-
-    for (size_t block = 0; block < numBlocks; ++block) {
-        int res = file.seek(frSrc, SF_SEEK_SET);
-        if (res == -1) {
-            std::cerr << "error seeking to frame: " << frSrc << "; aborting read" << std::endl;
-            goto cleanup;
-        }
-        file.readf(ioBuf, ioBufFrames);
-        for (int fr = 0; fr < ioBufFrames; ++fr) {
-            buf0.data[frDst] = buf0.data[frDst] * preserve + ioBuf[fr * numSrcChan] * mix;
-            buf1.data[frDst] = buf1.data[frDst] * preserve + ioBuf[fr * numSrcChan + 1] * mix;
-            frDst++;
-        }
-        frSrc += ioBufFrames;
-    }
-    for (size_t i = 0; i < rem; ++i) {
-        int res = file.seek(frSrc, SF_SEEK_SET);
-        if (res == -1) {
-            std::cerr << "error seeking to frame: " << frSrc << "; aborting read" << std::endl;
-            goto cleanup;
-        }
-        file.read(ioBuf, numSrcChan);
-        buf0.data[frDst] = buf0.data[frDst] * preserve + ioBuf[0] * mix;
-        buf1.data[frDst] = buf1.data[frDst] * preserve + ioBuf[1] * mix;
+    markDirty(buf0, frDst, frDur);
+    markDirty(buf1, frDst, frDur);
+    readFrames(file, frSrc, frDur, [&](const float *src) {
+        buf0.data[frDst] = buf0.data[frDst] * preserve + src[0] * mix;
+        buf1.data[frDst] = buf1.data[frDst] * preserve + src[1] * mix;
         frDst++;
-        frSrc++;
-    }
-cleanup:
-    delete[] ioBuf;
+    });
 }
 
 void BufDiskWorker::writeBufferMono(const std::string &path, BufDesc &buf, float start, float dur) noexcept {
@@ -484,13 +479,9 @@ void BufDiskWorker::writeBufferMono(const std::string &path, BufDesc &buf, float
         }
     }
 
-    for (size_t i = 0; i < rem; ++i) {
-        if (file.writef(pbuf++, 1) != 1) {
-            std::cerr << "BufDiskWorker::writeBufferMono(): write aborted (disk space?) after " << nf << " frames"
-                      << std::endl;
-            return;
-        }
-        ++nf;
+    if (rem > 0 && file.writef(pbuf, rem) != (sf_count_t)rem) {
+        std::cerr << "BufDiskWorker::writeBufferMono(): write aborted (disk space?) after " << nf << " frames"
+                  << std::endl;
     }
 }
 
@@ -543,15 +534,12 @@ void BufDiskWorker::writeBufferStereo(const std::string &path, BufDesc &buf0, Bu
     }
 
     for (size_t i = 0; i < rem; ++i) {
-        ioBuf[0] = *(buf0.data + frSrc);
-        ioBuf[1] = *(buf1.data + frSrc);
-        if (file.writef(ioBuf, 1) != 1) {
-            std::cerr << "BufDiskWorker::writeBufferStereo(): write aborted (disk space?) after " << nf << " frames"
-                      << std::endl;
-            goto cleanup;
-        }
-        ++frSrc;
-        ++nf;
+        ioBuf[2 * i] = *pbuf0++;
+        ioBuf[2 * i + 1] = *pbuf1++;
+    }
+    if (rem > 0 && file.writef(ioBuf, rem) != (sf_count_t)rem) {
+        std::cerr << "BufDiskWorker::writeBufferStereo(): write aborted (disk space?) after " << nf << " frames"
+                  << std::endl;
     }
 cleanup:
     delete[] ioBuf;
