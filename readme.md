@@ -1,6 +1,8 @@
 # norns, performance fork
 
-unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), modified by Daniel Rigler since december 2026. based on v3.0.2 plus the changes in monome main up to 23 december 2026. for the official version and for support, use the original.
+unofficial, experimental fork of [monome/norns](https://github.com/monome/norns), maintained by Daniel Rigler and modified since december 2026. based on v3.0.2 plus the changes in monome main up to 23 december 2026. for the official version and for support, use the original.
+
+> **ai-assisted code:** the changes in this fork are not entirely Daniel's own work. they were written with Claude, an ai assistant by Anthropic, under Daniel's direction. norns itself is made by [monome](https://monome.org) and its contributors.
 
 **what is different**
 - softcut, mixer, reverb and compressor use less cpu
