@@ -29,6 +29,8 @@
 #define LUA_INITVARVERSION LUA_INIT_VAR LUA_VERSUFFIX
 
 static lua_State *globalL = NULL;
+static volatile sig_atomic_t lua_running = 0;
+static volatile sig_atomic_t sigint_hooked = 0;
 
 static const char *progname = "lua";
 
@@ -70,6 +72,11 @@ static void lstop(lua_State *L, lua_Debug *ar) {
 */
 static void laction(int i) {
     signal(i, SIG_DFL); /* if another SIGINT happens, terminate process */
+    sigint_hooked = 0;
+    if (!lua_running) {
+        raise(i);
+        return;
+    }
     lua_sethook(globalL, lstop, LUA_MASKCALL | LUA_MASKRET | LUA_MASKCOUNT, 1);
 }
 
@@ -132,15 +139,20 @@ static int msghandler(lua_State *L) {
 */
 static int docall(lua_State *L, int narg, int nres) {
     int status;
-    int base = lua_gettop(L) - narg;  /* function index */
+    int base = lua_gettop(L) - narg; /* function index */
+    const sig_atomic_t was_running = lua_running;
     lua_pushcfunction(L, msghandler); /* push message handler */
     lua_insert(L, base);              /* put it under function and args */
     globalL = L;                      /* to be available to 'laction' */
-    signal(SIGINT, laction);          /* set C-signal handler */
+    if (!sigint_hooked) {
+        sigint_hooked = 1;
+        signal(SIGINT, laction); /* set C-signal handler */
+    }
+    lua_running = 1;
     status = lua_pcall(L, narg, nres, base);
-    signal(SIGINT, SIG_DFL); /* reset C-signal handler */
-    lua_remove(L, base);     /* remove message handler from the stack
-                              **/
+    lua_running = was_running;
+    lua_remove(L, base); /* remove message handler from the stack
+                          **/
     return status;
 }
 
