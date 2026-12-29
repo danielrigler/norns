@@ -16,6 +16,8 @@ compared to monome main:
 - softcut: recording without playback no longer sends undefined values to the output filter
 - images: freeing an image that is still being drawn is safe
 - screenshots wait until the drawing is finished
+- one `screen.restore()` too many no longer stops all drawing until the next restart
+- the boot animation and a starting script no longer draw at the same time from two threads
 - clocks: cancelling a clock just when it is due no longer causes an error
 
 **audio optimizations**
@@ -31,12 +33,16 @@ compared to monome main:
 - frames are shown as soon as they are ready instead of at the next tick
 - only the changed rows are sent, unchanged frames are skipped
 - drawing calls go directly to the screen code in batches, plain rectangles are drawn without cairo
+- letters and small shapes are remembered and copied instead of being drawn again. each one is first compared with what cairo draws, pixel by pixel, and cairo keeps drawing where they would differ
 - text sizes are remembered instead of waiting for the screen each time
 
 **script optimizations**
 - lua 5.3.6 is built in and tuned for the cpu: faster numbers, tables, comparisons and strings
+- the main loop of lua is reworked: faster loops, function calls, `pairs`, `ipairs`, `table.insert` and `table.remove`
+- the global variables and functions of a script are found without a function call
+- engine commands and osc messages are sent with less work, osc destinations given as ip address stay open
 - lua garbage is collected while norns has nothing else to do
-- reading and setting params takes about half the work
+- reading and setting params takes less than half the work
 - the script list appears at once and is refreshed in the background
 
 **input, clock and system optimizations**
@@ -57,10 +63,11 @@ compared to monome main:
 | softcut, 6 voices playing and recording | 82% |
 | mixer with reverb | 63% |
 | mixer with compressor | 42% |
-| encoder step, the part norns does | 79% |
-| key press, the part norns does | 87% |
-| drawing calls | 26 to 59% |
-| `params:get` and `params:set` | 48% |
+| encoder step, the part norns does | 81% |
+| key press, the part norns does | 86% |
+| drawing calls | 64 to 84% |
+| `params:get` and `params:set` | 60% |
+| 15 scripts from the community, everything they do per frame | 28 to 64% |
 
 wakeups while idle: about 1690 per second before, 450 now. all of this was counted against v3.0.2 on an emulated arm cpu (cpu work = instructions), not on a real norns.
 
