@@ -8,6 +8,7 @@
 -- @alias Control
 
 local ControlSpec = require 'core/controlspec'
+local util = require 'util'
 
 local Control = {}
 Control.__index = Control
@@ -48,7 +49,7 @@ end
 --- get.
 -- returns mapped value.
 function Control:get()
-  return self:map_value(self.raw)
+  return self.controlspec:map(self.raw)
 end
 
 --- get_raw.
@@ -72,7 +73,6 @@ end
 --- set_raw.
 -- set 0-1.
 function Control:set_raw(value, silent)
-  local silent = silent or false
   if self.controlspec.wrap then
     while value > 1 do
       value = value - 1
@@ -81,17 +81,16 @@ function Control:set_raw(value, silent)
       value = value + 1
     end
   end
-  local clamped_value = util.clamp(value, 0, 1)
-  if self.raw ~= clamped_value then
-    self.raw = clamped_value
-    if silent==false then self:bang() end
+  value = util.clamp(value, 0, 1)
+  if self.raw ~= value then
+    self.raw = value
+    if not silent then self:bang() end
   end
-  if norns.pmap.data[self.id] ~= nil then
-    local midi_prm = norns.pmap.data[self.id]
+  local midi_prm = norns.pmap.data[self.id]
+  if midi_prm ~= nil then
     midi_prm.value = util.round(util.linlin(midi_prm.out_lo, midi_prm.out_hi, midi_prm.in_lo, midi_prm.in_hi, self.raw))
     if midi_prm.echo then
-      local port = norns.pmap.data[self.id].dev
-      midi.vports[port]:cc(midi_prm.cc, midi_prm.value, midi_prm.ch)
+      midi.vports[midi_prm.dev]:cc(midi_prm.cc, midi_prm.value, midi_prm.ch)
     end
   end
 end

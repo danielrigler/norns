@@ -17,6 +17,7 @@ local trigger = require 'core/params/trigger'
 local binary = require 'core/params/binary'
 local group = require 'core/params/group'
 local text = require 'core/params/text'
+local type = type
 
 local ParamSet = {
   tSEPARATOR = 0,
@@ -359,7 +360,7 @@ end
 -- @param v value
 -- @tparam boolean silent
 function ParamSet:set(index, v, silent)
-  local param = self:lookup_param(index)
+  local param = self.params[type(index) == "string" and self.lookup[index] or index] or self:lookup_param(index)
   return param:set(v, silent)
 end
 
@@ -375,7 +376,7 @@ end
 --- get.
 -- @param index
 function ParamSet:get(index)
-  local param = self:lookup_param(index)
+  local param = self.params[type(index) == "string" and self.lookup[index] or index] or self:lookup_param(index)
   return param:get()
 end
 
