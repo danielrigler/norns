@@ -53,7 +53,6 @@ void osc_deinit(void) {
     lo_address_free(crone_addr);
 }
 
-// destinations given as numbers are kept, with their socket
 static lo_address known_address(const char *host, const char *port) {
     static struct {
         std::string host, port;

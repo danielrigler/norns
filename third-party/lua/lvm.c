@@ -152,15 +152,12 @@ static int forlimit (const TValue *obj, lua_Integer *p, lua_Integer step,
 }
 
 
-/*
-** same as 'fasttm' for '__index'
-*/
 static inline const TValue *indextm (lua_State *L, Table *mt) {
   const TValue *tm;
   if (mt == NULL || (mt->flags & (1u << TM_INDEX))) return NULL;
   tm = luaV_getshortstr(mt, G(L)->tmname[TM_INDEX]);
   if (l_likely(!ttisnil(tm))) return tm;
-  mt->flags |= cast_byte(1u << TM_INDEX);  /* cache this fact */
+  mt->flags |= cast_byte(1u << TM_INDEX);
   return NULL;
 }
 
@@ -751,7 +748,6 @@ void luaV_finishOp (lua_State *L) {
 #define RA(i)	(base+GETARG_A(i))
 #define RB(i)	check_exp(getBMode(GET_OPCODE(i)) == OpArgR, base+GETARG_B(i))
 #define RC(i)	check_exp(getCMode(GET_OPCODE(i)) == OpArgR, base+GETARG_C(i))
-/* 'k' is kept as 'kx' = k - BITRK, so that an index can be used as it is */
 #define kx2k(kx)	cast(TValue *, cast(size_t, kx) + BITRK * sizeof(TValue))
 #define k2kx(k)		cast(TValue *, cast(size_t, k) - BITRK * sizeof(TValue))
 #define RKB(i)	check_exp(getBMode(GET_OPCODE(i)) == OpArgK, \
@@ -782,11 +778,6 @@ void luaV_finishOp (lua_State *L) {
            luai_threadyield(L); }
 
 
-/*
-** instructions are dispatched through 'disp'. while a line or count hook
-** is active it leads to 'l_hook' first. it is updated wherever a hook can
-** have changed: after calls, in new frames and when jumping back
-*/
 #define hooked() \
   l_unlikely(L->hookmask & (LUA_MASKLINE | LUA_MASKCOUNT))
 #define updatehook()	{ if (hooked()) disp = hooktab; }
@@ -818,18 +809,12 @@ void luaV_finishOp (lua_State *L) {
     Protect(luaV_finishset(L,t,k,v,slot)); }
 
 
-/* value of a number object; 'o' must be a number */
 static inline lua_Number numvalue (const TValue *o) {
   return ttisfloat(o) ? fltvalue(o) : l_int2num(ivalue(o));
 }
 
-/* a number that 'numvalue' does not round */
 #define exactnum(o)	(ttisfloat(o) || (ttisinteger(o) && l_fitsint(ivalue(o))))
 
-/*
-** the less common cases of arithmetic, out of the main loop: strings that
-** hold numbers, and metamethods
-*/
 static l_noinline void arith_slow (lua_State *L, const TValue *rb,
                                    const TValue *rc, StkId ra, TMS tm) {
   lua_Number nb, nc, m;
@@ -942,9 +927,9 @@ void luaV_execute (lua_State *L) {
   {
     CallInfo *ci = L->ci;
     cl = clLvalue(ci->func);  /* local reference to function's closure */
-    kx = k2kx(cl->p->k);  /* reference to function's constant table */
+    kx = k2kx(cl->p->k);
     base = ci->u.l.base;  /* local copy of function's base */
-    pc = ci->u.l.savedpc;  /* local copy, saved before it is needed */
+    pc = ci->u.l.savedpc;
   }
   disp = hooked() ? hooktab : optab;
   /* main loop of interpreter */
@@ -1255,7 +1240,7 @@ void luaV_execute (lua_State *L) {
         int nresults = GETARG_C(i) - 1;
         if (b != 0) L->top = ra+b;  /* else previous instruction set top */
         savepc();
-        if (ttisLclosure(ra)) {  /* same as in 'luaD_precall' */
+        if (ttisLclosure(ra)) {
           LClosure *ncl = clLvalue(ra);
           Proto *p = ncl->p;
           int fsize = p->maxstacksize;
@@ -1282,7 +1267,7 @@ void luaV_execute (lua_State *L) {
         }
         else if (ttislcf(ra) && L->hookmask == 0 && L->ci->next != NULL &&
                  L->stack_last - L->top > LUA_MINSTACK) {
-          CallInfo *ci = L->ci->next;  /* same as in 'luaD_precall' */
+          CallInfo *ci = L->ci->next;
           int n;
           ci->nresults = nresults;
           ci->func = ra;
@@ -1362,7 +1347,6 @@ void luaV_execute (lua_State *L) {
         if (cl->p->sizep > 0) luaF_close(L, base);
         b = (b != 0 ? b - 1 : cast_int(L->top - ra));
         if (L->hookmask == 0 && (unsigned int)ci->nresults <= 1u) {
-          /* same as 'luaD_poscall' for the most common cases */
           StkId res = ci->func;
           if (ci->nresults != 0) {
             if (b == 0) { setnilvalue(res); }
@@ -1423,7 +1407,6 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_TFORCALL) {
         StkId cb = ra + 3;  /* call base */
         if (ttislcf(ra) && ttistable(ra + 1) && L->hookmask == 0) {
-          /* the usual iterators, without a call */
           Table *h = hvalue(ra + 1);
           int more = -1;
           if (fvalue(ra) == luaB_next) {

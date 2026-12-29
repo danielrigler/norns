@@ -127,7 +127,6 @@ static inline const TValue *luaV_rawget (Table *t, const TValue *key) {
 
 
 
-/* iterators of 'pairs' and 'ipairs', see 'OP_TFORCALL' */
 LUAI_FUNC int luaB_next (lua_State *L);
 LUAI_FUNC int luaB_ipairsaux (lua_State *L);
 

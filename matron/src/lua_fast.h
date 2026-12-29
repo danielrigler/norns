@@ -1,7 +1,5 @@
 #pragma once
 
-// the lua functions that fetch arguments, without a call for the usual cases
-
 #include <lauxlib.h>
 #include <lua.h>
 extern "C" {

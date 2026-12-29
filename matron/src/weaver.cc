@@ -1985,7 +1985,6 @@ int _free_engine(lua_State *l) {
 }
 
 int _send_command(lua_State *l) {
-    // an osc message, written as it is sent
     static std::string packet;
     const auto pad = [] { packet.append(4 - packet.size() % 4, '\0'); };
     const auto add = [](const void *value) {

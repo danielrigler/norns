@@ -83,13 +83,6 @@ static FT_Face face[NUM_FONTS];
 static void init_font_faces(void);
 static void set_aa(cairo_t *c, int s);
 
-//---------------------------------------
-//--- drawing on the display
-//
-// settings and paths for the display are collected here. what can be drawn
-// without cairo is written to the pixels, for the rest cairo gets the settings
-// and the path first. contexts of images always use cairo
-
 using namespace screen_cache;
 
 typedef struct {
@@ -99,22 +92,22 @@ typedef struct {
     double size;
     int op;
     double tx, ty;
-    bool plain; // no rotation or scale
+    bool plain;
 } settings_t;
 
-static settings_t now;     // as set by the script
-static settings_t applied; // as known by cairo
+static settings_t now;
+static settings_t applied;
 static std::vector<settings_t> saved;
-static size_t saved_in_cairo = 0; // number of these that cairo has saved, too
+static size_t saved_in_cairo = 0;
 
 static uint32_t *pixels;
-static bool pixels_drawn = false; // since cairo was used
-static bool cairo_drawn = false;  // since the pixels were written
+static bool pixels_drawn = false;
+static bool cairo_drawn = false;
 
 static std::vector<path_op_t> path;
-static bool path_open = false;     // cairo holds the first part of the path
-static bool path_drawable = false; // more than moves
-static int at_x, at_y;             // end of a path of moves, in 1/256 pixels
+static bool path_open = false;
+static bool path_drawable = false;
+static int at_x, at_y;
 
 static cairo_pattern_t *level_patterns[16];
 static uint32_t level_pixels[16];
@@ -176,7 +169,6 @@ static void apply(const settings_t &now) {
     applied = now;
 }
 
-// from here on cairo draws
 static void use_cairo(void) {
     if (!on_display()) {
         return;
@@ -194,7 +186,6 @@ static void use_cairo(void) {
     }
 }
 
-// from here on the pixels are written
 static uint32_t *use_pixels(void) {
     if (cairo_drawn) {
         cairo_surface_flush(surface);
@@ -208,14 +199,12 @@ static inline bool settled(void) {
     return !path_open && now.plain && now.level >= 0 && cairo_status(cr) == CAIRO_STATUS_SUCCESS;
 }
 
-// neither infinite, nor nan, nor far outside
 static inline bool sane(double v) {
     uint64_t bits;
     memcpy(&bits, &v, sizeof(bits));
     return ((uint32_t)(bits >> 52) & 0x7ff) < 1023 + 16;
 }
 
-// adds to the path. false if it has to go to cairo directly
 static bool keep(const path_op_t &o) {
     if (!on_display()) {
         return false;
@@ -286,7 +275,6 @@ static void set_text(cairo_t *c) {
     set_aa(c, now.style.aa);
 }
 
-// draws the text from the current point plus a part of its width
 static bool draw_text(const char *s, double shift) {
     if (!on_display() || path_drawable || *s == 0 || !settled() || now.op != CAIRO_OPERATOR_OVER) {
         return false;
@@ -304,7 +292,6 @@ static bool draw_text(const char *s, double shift) {
         return false;
     }
     if (shift != 0) {
-        // the width can move the text to another part of a pixel
         x += to_fixed(layout.width * shift);
         font = letters.find(now.face, now.size, now.style.aa, (y & 0xff) << 8 | (x & 0xff));
         if (!font || !letters.measure(font, s, layout, teacher, set_text)) {
@@ -313,7 +300,7 @@ static bool draw_text(const char *s, double shift) {
     }
     const bool inside = layout.inside(x >> 8, y >> 8);
     if (font->phase != 0 && !inside) {
-        return false; // cairo places the letters in another way
+        return false;
     }
     int &checked = font->checked[inside ? 0 : 1];
     if (checked < font_t::CHECKS) {
@@ -346,7 +333,6 @@ static bool draw_text(const char *s, double shift) {
     return true;
 }
 
-// a path of nothing but moves is the same as its last move
 static void path_simplify(void) {
     if (!on_display() || path_drawable || !path_open || !now.plain ||
         cairo_status(cr) != CAIRO_STATUS_SUCCESS || !cairo_has_current_point(cr)) {
@@ -404,7 +390,6 @@ static inline bool whole(double v) {
     return (double)(int)v == v;
 }
 
-// keeps the path where it is while the origin moves
 static void path_move(double tx, double ty) {
     if (path_open || path_drawable) {
         use_cairo();
@@ -414,7 +399,6 @@ static void path_move(double tx, double ty) {
     }
 }
 
-// after cairo has drawn a text
 static void text_drawn(void) {
     if (on_display()) {
         path_open = true;
@@ -1033,7 +1017,6 @@ void screen_poke(int x, int y, int w, int h, unsigned char *buf) {
     }
 }
 
-// rotation and parts of pixels are left to cairo
 static void transform(double x, double y, double angle) {
     use_cairo();
     if (saved_in_cairo < saved.size()) {

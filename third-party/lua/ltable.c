@@ -185,9 +185,6 @@ static unsigned int lookindex (Table *t, StkId key) {
 }
 
 
-/*
-** like 'luaH_next', but returns -1 if the key is not in the table
-*/
 int luaH_trynext (lua_State *L, Table *t, StkId key) {
   unsigned int i = lookindex(t, key);  /* find original element */
   if (i == NOINDEX) return -1;

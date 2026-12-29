@@ -1,9 +1,5 @@
 #pragma once
 
-// remembers how cairo draws letters and small shapes, so that drawing them
-// again is a copy. everything remembered is first compared with what cairo
-// draws, pixel by pixel. where they differ, cairo keeps doing the work
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -17,11 +13,9 @@
 #endif
 
 namespace screen_cache {
-
 static const int W = 128;
 static const int H = 64;
 
-// to 1/256 pixels, rounded like cairo does it
 static inline int to_fixed(double v) {
     const double shifted = v + 6755399441055744.0 / 256;
     int64_t bits;
@@ -42,9 +36,6 @@ static inline void clear(uint32_t *data) {
     memset(data, 0, W * H * sizeof(uint32_t));
 #endif
 }
-
-//---------------------------------------
-//--- stamps: pixel runs with a coverage
 
 struct run_t {
     int16_t x, y;
@@ -99,9 +90,6 @@ struct stamp_t {
     }
 };
 
-//---------------------------------------
-//--- learning from cairo
-
 class teacher_t {
   public:
     cairo_t *cr;
@@ -121,9 +109,6 @@ class teacher_t {
         return false;
     }
 
-    // draw something with cairo and keep it as a stamp relative to ox, oy. it
-    // is between the rows from and to. false if the stamp would not look the
-    // same
     template <typename Draw>
     bool learn(stamp_t &stamp, int ox, int oy, int from, int to, Draw &&draw) {
         from = std::min(std::max(from, 0), H);
@@ -156,8 +141,6 @@ class teacher_t {
         stamp.runs.shrink_to_fit();
         stamp.y0 = top - oy;
         stamp.y1 = bottom - oy;
-        // cairo and pixman round in two ways. use a background and a color
-        // that show the difference
         uint32_t color = 0xff999999u;
         const int first = top * W, size = (bottom - top) * W;
         for (int i = first; i < first + size; ++i) {
@@ -181,7 +164,6 @@ class teacher_t {
         return false;
     }
 
-    // true if `direct` draws the same as `draw` does with cairo
     template <typename Draw, typename Direct>
     bool same(Draw &&draw, Direct &&direct) {
         const uint32_t color = ((noise() & 7) + 8) * 0x111111u | 0xff000000u;
@@ -206,7 +188,6 @@ class teacher_t {
         return seed ^ (seed >> 15);
     }
 
-    // a pixel whose product with `a` depends on the way of rounding
     static uint32_t telling(uint32_t a, uint32_t other) {
         for (uint32_t d = other & 0xff, n = 0; n < 256; ++n, d = (d + 1) & 0xff) {
             const uint32_t p = d * 0x01010101u;
@@ -239,9 +220,6 @@ class teacher_t {
     }
 };
 
-//---------------------------------------
-//--- letters
-
 struct glyph_t {
     bool known = false;
     bool ok = false;
@@ -249,7 +227,7 @@ struct glyph_t {
     int advance = 0;
     double bearing = 0;
     double width = 0;
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0; // box around the pixels and what cairo takes for it
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     stamp_t stamp;
 };
 
@@ -262,16 +240,15 @@ struct font_t {
     int face, aa, phase;
     double size;
     uint32_t used = 0;
-    int checked[2] = {0, 0}; // texts compared with cairo so far, inside and at the edge
+    int checked[2] = {0, 0};
     glyph_t glyphs[LAST - FIRST + 1];
 };
 
 struct layout_t {
-    int advance;        // from the first letter to the end of the text
-    double width;       // like in cairo_text_extents
-    int x0, y0, x1, y1; // box around the pixels
+    int advance;
+    double width;
+    int x0, y0, x1, y1;
 
-    // exact enough to end up at the same 1/256 pixels
     bool same_width(double w) const {
         return to_fixed(w) == to_fixed(width) && to_fixed(w * 0.5) == to_fixed(width * 0.5);
     }
@@ -283,8 +260,6 @@ struct layout_t {
 
 class letters_t {
   public:
-    // the font for these settings, or null while it isn't worth it. `phase` is
-    // the part of the position that is less than a pixel, y * 256 + x
     font_t *find(int face, double size, int aa, int phase) {
         if (current && current->face == face && current->size == size && current->aa == aa && current->phase == phase) {
             return current;
@@ -302,7 +277,6 @@ class letters_t {
                 slot = i;
             }
         }
-        // wait until the settings come back, sizes can be animated
         const uint32_t id = ((uint32_t)face * 31 + phase) * 62 + aa * 31 + (uint32_t)to_fixed(size);
         if (tried[id % TRIED].id != id) {
             tried[id % TRIED] = {id, 0};
@@ -322,7 +296,6 @@ class letters_t {
         return f;
     }
 
-    // false if there is a letter that needs cairo
     template <typename Setup>
     bool measure(font_t *font, const char *s, layout_t &out, teacher_t &teacher, Setup &&setup) {
         int x = 0, edge = INT32_MIN;
@@ -348,7 +321,6 @@ class letters_t {
                 ink = true;
             }
             if (!g.stamp.runs.empty()) {
-                // letters that overlap are blended in another way
                 if (x + g.stamp.x0 < edge) {
                     return false;
                 }
@@ -415,12 +387,9 @@ class letters_t {
     }
 };
 
-//---------------------------------------
-//--- shapes
-
 struct path_op_t {
-    char type;  // move, line, rect, arc, curve, close (z). upper case is relative
-    bool whole; // a rect on whole pixels
+    char type;
+    bool whole;
     double a[6];
 };
 
@@ -473,8 +442,6 @@ class shapes_t {
         ++frame;
     }
 
-    // draws the path if it is known. learns it when it was there in two
-    // frames before. false if cairo has to draw it
     bool draw(const std::vector<path_op_t> &ops, bool stroke, const style_t &style, int tx, int ty, teacher_t &teacher,
               uint32_t *data, uint32_t color) {
         int ox = 0, oy = 0;
@@ -566,15 +533,13 @@ class shapes_t {
     size_t runs = 0;
     uint32_t key[MAX_OPS * 13 + 16];
     int length = 0;
-    int top, bottom; // rows that the shape can touch
+    int top, bottom;
 
     void put(double v) {
         memcpy(key + length, &v, sizeof(v));
         length += 2;
     }
 
-    // all that decides what cairo draws. shapes that stay clear of the edges
-    // and whose points are all exact are kept relative to their first point
     bool make_key(const std::vector<path_op_t> &ops, bool stroke, const style_t &style, int tx, int ty, int &ox, int &oy) {
         if (ops.empty() || ops.size() > MAX_OPS) {
             return false;
@@ -694,4 +659,4 @@ class shapes_t {
     }
 };
 
-} // namespace screen_cache
+}

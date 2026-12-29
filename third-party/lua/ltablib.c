@@ -81,9 +81,6 @@ static int maxn (lua_State *L) {
 #endif
 
 
-/*
-** the table at 'arg' if it has no metatable, else NULL
-*/
 static Table *plaintable (lua_State *L, int arg) {
   const TValue *o = L->ci->func + arg;
   if (o < L->top && ttistable(o) && hvalue(o)->metatable == NULL)
@@ -92,10 +89,6 @@ static Table *plaintable (lua_State *L, int arg) {
 }
 
 
-/*
-** insert and remove for tables without a metatable and with their elements
-** in the array part. return 0 if the common way is needed
-*/
 static int plaininsert (lua_State *L) {
   Table *h = plaintable(L, 1);
   int n = cast_int(L->top - (L->ci->func + 1));
