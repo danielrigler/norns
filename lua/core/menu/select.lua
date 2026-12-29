@@ -18,7 +18,8 @@ local function menu_table_entry(file)
   return {name=n,file=file,path=p}
 end
 
-local function sort_select_tree(results)
+local function build_list(results)
+  m.list = {}
   if tab.count(m.favorites) > 0 then
     for _, entry in pairs(m.favorites) do
       table.insert(m.list,entry)
@@ -36,7 +37,16 @@ local function sort_select_tree(results)
   end
 
   m.len = tab.count(m.list)
-  _menu.redraw()
+end
+
+local last_results
+
+local function sort_select_tree(results)
+  if results == last_results then return end
+  last_results = results
+  build_list(results)
+  m.pos = util.clamp(m.pos, 0, math.max(m.len - 1, 0))
+  if _menu.page == "SELECT" then _menu.redraw() end
 end
 
 local function contains(list, menu_item)
@@ -57,11 +67,12 @@ m.init = function()
     m.favorites = {}
     tabutil.save(m.favorites, paths.favorites)
   end
+  -- show the last known list at once, then refresh it
+  if last_results then build_list(last_results) end
   -- weird command, but it is fast, recursive, skips hidden dirs, and sorts
   norns.system_cmd('find ~/dust/code/ -mindepth 2 ' ..
-                   '-name .git -prune -o -type f -name "*.lua" -printf "%P\n" | ' ..
-                   'grep -Ev "/(lib|data|crow|test|docs)/" | ' ..
-                   'sort',
+                   '-type d \\( -name .git -o -name lib -o -name data -o -name crow -o -name test -o -name docs \\) -prune ' ..
+                   '-o -type f -name "*.lua" -printf "%P\n" | sort',
                    sort_select_tree)
 end
 
