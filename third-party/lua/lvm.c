@@ -153,6 +153,19 @@ static int forlimit (const TValue *obj, lua_Integer *p, lua_Integer step,
 
 
 /*
+** same as 'fasttm' for '__index'
+*/
+static inline const TValue *indextm (lua_State *L, Table *mt) {
+  const TValue *tm;
+  if (mt == NULL || (mt->flags & (1u << TM_INDEX))) return NULL;
+  tm = luaV_getshortstr(mt, G(L)->tmname[TM_INDEX]);
+  if (l_likely(!ttisnil(tm))) return tm;
+  mt->flags |= cast_byte(1u << TM_INDEX);  /* cache this fact */
+  return NULL;
+}
+
+
+/*
 ** Finish the table access 'val = t[key]'.
 ** if 'slot' is NULL, 't' is not a table; otherwise, 'slot' points to
 ** t[k] entry (which must be nil).
@@ -171,7 +184,7 @@ void luaV_finishget (lua_State *L, const TValue *t, TValue *key, StkId val,
     }
     else {  /* 't' is a table */
       lua_assert(ttisnil(slot));
-      tm = fasttm(L, hvalue(t)->metatable, TM_INDEX);  /* table's metamethod */
+      tm = indextm(L, hvalue(t)->metatable);  /* table's metamethod */
       if (tm == NULL) {  /* no metamethod? */
         setnilvalue(val);  /* result is nil */
         return;
@@ -810,6 +823,9 @@ static inline lua_Number numvalue (const TValue *o) {
   return ttisfloat(o) ? fltvalue(o) : l_int2num(ivalue(o));
 }
 
+/* a number that 'numvalue' does not round */
+#define exactnum(o)	(ttisfloat(o) || (ttisinteger(o) && l_fitsint(ivalue(o))))
+
 /*
 ** the less common cases of arithmetic, out of the main loop: strings that
 ** hold numbers, and metamethods
@@ -1189,6 +1205,8 @@ void luaV_execute (lua_State *L) {
           res = ivalue(rb) < ivalue(rc);
         else if (ttisfloat(rb) && ttisfloat(rc))
           res = luai_numlt(fltvalue(rb), fltvalue(rc));
+        else if (exactnum(rb) && exactnum(rc))
+          res = luai_numlt(numvalue(rb), numvalue(rc));
         else
           Protect(res = luaV_lessthan(L, rb, rc));
         if (res != GETARG_A(i))
@@ -1205,6 +1223,8 @@ void luaV_execute (lua_State *L) {
           res = ivalue(rb) <= ivalue(rc);
         else if (ttisfloat(rb) && ttisfloat(rc))
           res = luai_numle(fltvalue(rb), fltvalue(rc));
+        else if (exactnum(rb) && exactnum(rc))
+          res = luai_numle(numvalue(rb), numvalue(rc));
         else
           Protect(res = luaV_lessequal(L, rb, rc));
         if (res != GETARG_A(i))
@@ -1259,6 +1279,37 @@ void luaV_execute (lua_State *L) {
             updatehook();
             vmbreak;
           }
+        }
+        else if (ttislcf(ra) && L->hookmask == 0 && L->ci->next != NULL &&
+                 L->stack_last - L->top > LUA_MINSTACK) {
+          CallInfo *ci = L->ci->next;  /* same as in 'luaD_precall' */
+          int n;
+          ci->nresults = nresults;
+          ci->func = ra;
+          ci->top = L->top + LUA_MINSTACK;
+          ci->callstatus = 0;
+          L->ci = ci;
+          lua_unlock(L);
+          n = (*fvalue(ra))(L);
+          lua_lock(L);
+          if ((unsigned int)nresults <= 1u && L->hookmask == 0) {
+            if (nresults != 0) {
+              StkId res = ci->func;
+              if (n == 0) { setnilvalue(res); }
+              else { setobjs2s(L, res, L->top - n); }
+            }
+            ci = ci->previous;
+            L->ci = ci;
+            L->top = ci->top;
+          }
+          else {
+            luaD_poscall(L, ci, L->top - n, n);
+            if (nresults >= 0)
+              L->top = L->ci->top;
+          }
+          base = L->ci->u.l.base;
+          updatehook();
+          vmbreak;
         }
         if (luaD_precall(L, ra, nresults)) {  /* C function? */
           if (nresults >= 0)
@@ -1371,6 +1422,41 @@ void luaV_execute (lua_State *L) {
       }
       vmcase(OP_TFORCALL) {
         StkId cb = ra + 3;  /* call base */
+        if (ttislcf(ra) && ttistable(ra + 1) && L->hookmask == 0) {
+          /* the usual iterators, without a call */
+          Table *h = hvalue(ra + 1);
+          int more = -1;
+          if (fvalue(ra) == luaB_next) {
+            setobjs2s(L, cb, ra + 2);
+            more = luaH_trynext(L, h, cb);
+          }
+          else if (fvalue(ra) == luaB_ipairsaux && ttisinteger(ra + 2)) {
+            lua_Integer n = intop(+, ivalue(ra + 2), 1);
+            const TValue *slot = (l_castS2U(n) - 1u < h->sizearray)
+                               ? &h->array[(unsigned int)n - 1]
+                               : luaH_getint(h, n);
+            if (!ttisnil(slot)) {
+              setivalue(cb, n);
+              setobj2s(L, cb + 1, slot);
+              more = 1;
+            }
+            else if (h->metatable == NULL)
+              more = 0;
+          }
+          if (more >= 0) {
+            int n;
+            if (more == 0) {
+              setnilvalue(cb);
+              setnilvalue(cb + 1);
+            }
+            for (n = GETARG_C(i); n > 2; n--)
+              setnilvalue(cb + n - 1);
+            i = *pc++;  /* go to next instruction */
+            ra = RA(i);
+            lua_assert(GET_OPCODE(i) == OP_TFORLOOP);
+            goto l_tforloop;
+          }
+        }
         setobjs2s(L, cb+2, ra+2);
         setobjs2s(L, cb+1, ra+1);
         setobjs2s(L, cb, ra);

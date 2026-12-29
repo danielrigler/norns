@@ -127,6 +127,10 @@ static inline const TValue *luaV_rawget (Table *t, const TValue *key) {
 
 
 
+/* iterators of 'pairs' and 'ipairs', see 'OP_TFORCALL' */
+LUAI_FUNC int luaB_next (lua_State *L);
+LUAI_FUNC int luaB_ipairsaux (lua_State *L);
+
 LUAI_FUNC int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2);
 LUAI_FUNC int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r);
 LUAI_FUNC int luaV_lessequal (lua_State *L, const TValue *l, const TValue *r);

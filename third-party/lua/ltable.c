@@ -156,7 +156,9 @@ static unsigned int arrayindex (const TValue *key) {
 ** elements in the array part, then elements in the hash part. The
 ** beginning of a traversal is signaled by 0.
 */
-static unsigned int findindex (lua_State *L, Table *t, StkId key) {
+#define NOINDEX	(~0u)
+
+static unsigned int lookindex (Table *t, StkId key) {
   unsigned int i;
   if (ttisnil(key)) return 0;  /* first iteration */
   i = arrayindex(key);
@@ -176,15 +178,19 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
       }
       nx = gnext(n);
       if (nx == 0)
-        luaG_runerror(L, "invalid key to 'next'");  /* key not found */
+        return NOINDEX;  /* key not found */
       else n += nx;
     }
   }
 }
 
 
-int luaH_next (lua_State *L, Table *t, StkId key) {
-  unsigned int i = findindex(L, t, key);  /* find original element */
+/*
+** like 'luaH_next', but returns -1 if the key is not in the table
+*/
+int luaH_trynext (lua_State *L, Table *t, StkId key) {
+  unsigned int i = lookindex(t, key);  /* find original element */
+  if (i == NOINDEX) return -1;
   for (; i < t->sizearray; i++) {  /* try first array part */
     if (!ttisnil(&t->array[i])) {  /* a non-nil value? */
       setivalue(key, i + 1);
@@ -200,6 +206,14 @@ int luaH_next (lua_State *L, Table *t, StkId key) {
     }
   }
   return 0;  /* no more elements */
+}
+
+
+int luaH_next (lua_State *L, Table *t, StkId key) {
+  int res = luaH_trynext(L, t, key);
+  if (res < 0)
+    luaG_runerror(L, "invalid key to 'next'");
+  return res;
 }
 
 

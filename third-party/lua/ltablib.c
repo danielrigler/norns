@@ -19,6 +19,11 @@
 #include "lauxlib.h"
 #include "lualib.h"
 
+#include "lgc.h"
+#include "lobject.h"
+#include "lstate.h"
+#include "ltable.h"
+
 
 /*
 ** Operations that an object must define to mimic a table
@@ -76,7 +81,75 @@ static int maxn (lua_State *L) {
 #endif
 
 
+/*
+** the table at 'arg' if it has no metatable, else NULL
+*/
+static Table *plaintable (lua_State *L, int arg) {
+  const TValue *o = L->ci->func + arg;
+  if (o < L->top && ttistable(o) && hvalue(o)->metatable == NULL)
+    return hvalue(o);
+  return NULL;
+}
+
+
+/*
+** insert and remove for tables without a metatable and with their elements
+** in the array part. return 0 if the common way is needed
+*/
+static int plaininsert (lua_State *L) {
+  Table *h = plaintable(L, 1);
+  int n = cast_int(L->top - (L->ci->func + 1));
+  const TValue *v = L->top - 1;
+  lua_Integer e;
+  if (h == NULL || n < 2 || n > 3) return 0;
+  e = cast(lua_Integer, luaH_getn(h)) + 1;
+  if (n == 3) {
+    const TValue *p = L->ci->func + 2;
+    lua_Integer pos;
+    if (!ttisinteger(p) || ivalue(p) < 1 || ivalue(p) > e) return 0;
+    pos = ivalue(p);
+    if (pos < e) {
+      TValue last;
+      if (l_castS2U(e) - 1 > h->sizearray) return 0;
+      setobj(L, &last, &h->array[e - 2]);
+      luaH_setint(L, h, e, &last);
+      memmove(&h->array[pos], &h->array[pos - 1],
+              (size_t)(e - 1 - pos) * sizeof(TValue));
+      setobj2t(L, &h->array[pos - 1], v);
+      luaC_barrierback(L, h, v);
+      return 1;
+    }
+  }
+  luaH_setint(L, h, e, cast(TValue *, v));
+  luaC_barrierback(L, h, v);
+  return 1;
+}
+
+static int plainremove (lua_State *L) {
+  Table *h = plaintable(L, 1);
+  int n = cast_int(L->top - (L->ci->func + 1));
+  lua_Integer size, pos;
+  if (h == NULL || n > 2) return 0;
+  size = cast(lua_Integer, luaH_getn(h));
+  if (size < 1 || l_castS2U(size) > h->sizearray) return 0;
+  pos = size;
+  if (n == 2) {
+    const TValue *p = L->ci->func + 2;
+    if (!ttisinteger(p) || ivalue(p) < 1 || ivalue(p) > size) return 0;
+    pos = ivalue(p);
+  }
+  setobj2s(L, L->top, &h->array[pos - 1]);  /* result = t[pos] */
+  L->top++;
+  memmove(&h->array[pos - 1], &h->array[pos],
+          (size_t)(size - pos) * sizeof(TValue));
+  setnilvalue(&h->array[size - 1]);
+  return 1;
+}
+
+
 static int tinsert (lua_State *L) {
+  if (plaininsert(L)) return 0;
+  {
   lua_Integer e = aux_getn(L, 1, TAB_RW) + 1;  /* first empty element */
   lua_Integer pos;  /* where to insert new element */
   switch (lua_gettop(L)) {
@@ -100,10 +173,13 @@ static int tinsert (lua_State *L) {
   }
   lua_seti(L, 1, pos);  /* t[pos] = v */
   return 0;
+  }
 }
 
 
 static int tremove (lua_State *L) {
+  if (plainremove(L)) return 1;
+  {
   lua_Integer size = aux_getn(L, 1, TAB_RW);
   lua_Integer pos = luaL_optinteger(L, 2, size);
   if (pos != size)  /* validate 'pos' if given */
@@ -116,6 +192,7 @@ static int tremove (lua_State *L) {
   lua_pushnil(L);
   lua_seti(L, 1, pos);  /* t[pos] = nil */
   return 1;
+  }
 }
 
 
