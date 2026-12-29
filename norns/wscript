@@ -74,6 +74,7 @@ def build(bld):
     ]
 
     matron_libs = [
+        'dl',
         'pthread',
         'm',
     ]
@@ -86,7 +87,7 @@ def build(bld):
         'GLIB',
         'CAIRO',
         'CAIRO-FT',
-        'LUA53',
+        'LUA',
         'LIBLO',
         'LIBMONOME',
         'NNG',

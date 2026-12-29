@@ -32,6 +32,7 @@ def build_cjson(bld):
         target='lua-cjson',
         includes=[
             'lua-cjson',
+            'lua',
         ],
         cflags=[
             '-O3',
@@ -42,13 +43,28 @@ def build_cjson(bld):
         defines=[
             'NDEBUG'
         ],
-        use=[
-            'LUA53'
-        ],
         name='LUA_CJSON'
     )
 
+def build_lua(bld):
+    cflags = ['-O3', '-w', '-ffp-contract=off']
+    if bld.env.NORNS_RELEASE:
+        if bld.env.TARGET_ARCH == 'arm32':
+            cflags += ['-mfpu=neon-fp-armv8', '-mfloat-abi=hard']
+        if bld.env.TARGET_ARCH in ('arm32', 'arm64'):
+            cflags += ['-mcpu=cortex-a53', '-mtune=cortex-a53']
+    bld.objects(features='c',
+        source=bld.path.ant_glob('lua/*.c'),
+        target='lua',
+        includes=['lua'],
+        export_includes=['lua'],
+        cflags=cflags,
+        defines=['LUA_COMPAT_5_2', 'LUA_USE_POSIX', 'LUA_USE_DLOPEN'],
+        name='LUA'
+    )
+
 def build(bld):
+    build_lua(bld)
     if bld.env.ENABLE_ABLETON_LINK:
         build_link(bld)
     if bld.env.ENABLE_LUA_CJSON:
