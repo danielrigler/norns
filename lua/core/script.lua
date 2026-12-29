@@ -40,14 +40,7 @@ Script.clear = function()
   -- script local state
   local state = { }
 
-  setmetatable(_G, {
-    __index = function (_,k)
-      return state[k]
-    end,
-    __newindex = function(_,k,v)
-      state[k] = v
-    end,
-  })
+  setmetatable(_G, { __index = state, __newindex = state })
 
   -- reset cleanup script
   cleanup = norns.none
