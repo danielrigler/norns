@@ -179,11 +179,14 @@ static void use_cairo(void) {
         pixels_drawn = false;
     }
     if (blank && now.op != CAIRO_OPERATOR_OVER) {
-        applied.op = CAIRO_OPERATOR_CLEAR;
-        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-        cairo_paint(cr);
+        cairo_surface_flush(surface);
+        if (std::all_of(pixels, pixels + W * H, [](uint32_t p) { return p == 0; })) {
+            applied.op = CAIRO_OPERATOR_CLEAR;
+            cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+            cairo_paint(cr);
+        }
+        blank = false;
     }
-    blank = false;
     cairo_drawn = true;
     apply(now);
     if (!path.empty()) {
@@ -199,7 +202,6 @@ static uint32_t *use_pixels(void) {
         cairo_drawn = false;
     }
     pixels_drawn = true;
-    blank = false;
     return pixels;
 }
 
@@ -283,10 +285,16 @@ static const uint32_t *blend_table(int op, int level) {
     return result;
 }
 
+static inline bool replaces(void) {
+    return now.op == CAIRO_OPERATOR_OVER || now.op == CAIRO_OPERATOR_SOURCE;
+}
+
+static inline bool blends(void) {
+    return now.op != CAIRO_OPERATOR_CLEAR && now.op != CAIRO_OPERATOR_IN && now.op != CAIRO_OPERATOR_OUT &&
+           now.op != CAIRO_OPERATOR_DEST_IN && now.op != CAIRO_OPERATOR_DEST_ATOP;
+}
+
 static bool blend_box(const box_t &b) {
-    if (now.op == CAIRO_OPERATOR_CLEAR || now.op == CAIRO_OPERATOR_IN || now.op == CAIRO_OPERATOR_OUT || now.op == CAIRO_OPERATOR_DEST_IN || now.op == CAIRO_OPERATOR_DEST_ATOP) {
-        return false;
-    }
     uint32_t *data = use_pixels();
     for (int y = b.y0; y < b.y1; ++y) {
         for (int x = b.x0; x < b.x1; ++x) {
@@ -319,12 +327,8 @@ static void fill_box(const box_t &b) {
     }
 }
 
-static inline bool replaces(void) {
-    return now.op == CAIRO_OPERATOR_OVER || now.op == CAIRO_OPERATOR_SOURCE;
-}
-
 static bool fill_rects(void) {
-    if (path.empty() || !settled() || (!replaces() && path.size() > 1)) {
+    if (path.empty() || !settled() || (!replaces() && (path.size() > 1 || !blends()))) {
         return false;
     }
     for (const path_op_t &o : path) {
@@ -383,7 +387,7 @@ static bool stroke_line(void) {
         fill_box(b);
         return true;
     }
-    return blend_box(b);
+    return blends() && blend_box(b);
 }
 
 static bool draw_shape(bool stroke) {
