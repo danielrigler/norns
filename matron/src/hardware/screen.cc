@@ -103,6 +103,7 @@ static size_t saved_in_cairo = 0;
 static uint32_t *pixels;
 static bool pixels_drawn = false;
 static bool cairo_drawn = false;
+static bool blank = false;
 
 static std::vector<path_op_t> path;
 static bool path_open = false;
@@ -177,6 +178,12 @@ static void use_cairo(void) {
         cairo_surface_mark_dirty(surface);
         pixels_drawn = false;
     }
+    if (blank && now.op != CAIRO_OPERATOR_OVER) {
+        applied.op = CAIRO_OPERATOR_CLEAR;
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(cr);
+    }
+    blank = false;
     cairo_drawn = true;
     apply(now);
     if (!path.empty()) {
@@ -192,6 +199,7 @@ static uint32_t *use_pixels(void) {
         cairo_drawn = false;
     }
     pixels_drawn = true;
+    blank = false;
     return pixels;
 }
 
@@ -233,32 +241,145 @@ static bool keep(const path_op_t &o) {
     return true;
 }
 
+struct box_t {
+    int x0, y0, x1, y1;
+};
+
+static box_t box(int xa, int ya, int xb, int yb) {
+    const auto edge = [](int v, int max) { return std::min(std::max((v + 127) >> 8, 0), max); };
+    return {edge(std::min(xa, xb), W), edge(std::min(ya, yb), H), edge(std::max(xa, xb), W), edge(std::max(ya, yb), H)};
+}
+
+struct blend_t {
+    int op, level;
+    uint32_t result[257];
+};
+
+static const uint32_t *blend_table(int op, int level) {
+    static std::vector<blend_t> tables;
+    for (const blend_t &t : tables) {
+        if (t.op == op && t.level == level) {
+            return t.result;
+        }
+    }
+    if (tables.size() >= 64) {
+        tables.clear();
+    }
+    tables.push_back({op, level, {}});
+    uint32_t *result = tables.back().result;
+    for (uint32_t i = 0; i < 256; ++i) {
+        result[i] = 0xff000000u | i * 0x010101u;
+    }
+    cairo_surface_t *row = cairo_image_surface_create_for_data((uint8_t *)result, CAIRO_FORMAT_ARGB32, 257, 1, 257 * 4);
+    cairo_t *c = cairo_create(row);
+    cairo_set_antialias(c, CAIRO_ANTIALIAS_NONE);
+    cairo_set_source(c, level_patterns[level]);
+    cairo_set_operator(c, (cairo_operator_t)op);
+    cairo_rectangle(c, 0, 0, 257, 1);
+    cairo_fill(c);
+    cairo_surface_flush(row);
+    cairo_destroy(c);
+    cairo_surface_destroy(row);
+    return result;
+}
+
+static bool blend_box(const box_t &b) {
+    if (now.op == CAIRO_OPERATOR_CLEAR || now.op == CAIRO_OPERATOR_IN || now.op == CAIRO_OPERATOR_OUT || now.op == CAIRO_OPERATOR_DEST_IN || now.op == CAIRO_OPERATOR_DEST_ATOP) {
+        return false;
+    }
+    uint32_t *data = use_pixels();
+    for (int y = b.y0; y < b.y1; ++y) {
+        for (int x = b.x0; x < b.x1; ++x) {
+            const uint32_t p = data[y * W + x];
+            if (p != 0 && p != (0xff000000u | (p & 0xff) * 0x010101u)) {
+                return false;
+            }
+        }
+    }
+    const uint32_t *result = blend_table(now.op, now.level);
+    for (int y = b.y0; y < b.y1; ++y) {
+        for (int x = b.x0; x < b.x1; ++x) {
+            uint32_t &p = data[y * W + x];
+            p = result[p == 0 ? 256 : p & 0xff];
+        }
+    }
+    return true;
+}
+
+static void fill_box(const box_t &b) {
+    if (b.x0 < b.x1) {
+        uint32_t *data = use_pixels();
+        for (int y = b.y0; y < b.y1; ++y) {
+            std::fill_n(data + y * W + b.x0, b.x1 - b.x0, level_pixels[now.level]);
+        }
+    }
+}
+
+static inline bool replaces(void) {
+    return now.op == CAIRO_OPERATOR_OVER || now.op == CAIRO_OPERATOR_SOURCE;
+}
+
 static bool fill_rects(void) {
-    if (path.empty() || !settled() || (now.op != CAIRO_OPERATOR_OVER && now.op != CAIRO_OPERATOR_SOURCE)) {
+    if (path.empty() || !settled() || (!replaces() && path.size() > 1)) {
         return false;
     }
     for (const path_op_t &o : path) {
-        if (!o.whole && o.type != 'm') {
+        const bool simple = path.size() == 1 || (o.a[2] > 0 && o.a[3] > 0);
+        if (o.type != 'm' && !o.whole && (o.type != 'r' || now.style.aa || !simple)) {
             return false;
         }
     }
-    const int tx = (int)now.tx, ty = (int)now.ty;
-    const uint32_t color = level_pixels[now.level];
-    uint32_t *data = use_pixels();
     for (const path_op_t &o : path) {
         if (o.type != 'r') {
             continue;
         }
-        const int x = (int)o.a[0] + tx, y = (int)o.a[1] + ty;
-        const int x0 = std::max(x, 0), x1 = std::min(x + (int)o.a[2], W);
-        const int y0 = std::max(y, 0), y1 = std::min(y + (int)o.a[3], H);
-        if (x0 < x1) {
-            for (int row = y0; row < y1; ++row) {
-                std::fill_n(data + row * W + x0, x1 - x0, color);
-            }
+        const int x = to_fixed(o.a[0] + now.tx), y = to_fixed(o.a[1] + now.ty);
+        const box_t b = box(x, y, x + to_fixed(o.a[2]), y + to_fixed(o.a[3]));
+        if (replaces()) {
+            fill_box(b);
+        } else if (!blend_box(b)) {
+            return false;
         }
     }
     return true;
+}
+
+static bool stroke_line(void) {
+    if (path.size() != 2 || now.style.aa || !settled() || (path[0].type | 0x20) != 'm' || (path[1].type | 0x20) != 'l' ||
+        now.style.cap == CAIRO_LINE_CAP_ROUND || now.style.join != CAIRO_LINE_JOIN_MITER || now.style.miter < 1.5 || now.style.line_width < 0.25) {
+        return false;
+    }
+    int xa = at_x, ya = at_y;
+    int xb = to_fixed(path[1].a[0] + (path[1].type == 'l' ? now.tx : 0)) + (path[1].type == 'l' ? 0 : xa);
+    int yb = to_fixed(path[1].a[1] + (path[1].type == 'l' ? now.ty : 0)) + (path[1].type == 'l' ? 0 : ya);
+    if ((xa == xb) == (ya == yb)) {
+        return false;
+    }
+    const int half = to_fixed(now.style.line_width * 0.5);
+    const int cap = now.style.cap == CAIRO_LINE_CAP_SQUARE ? half : 0;
+    if (xa == xb) {
+        if (ya > yb) {
+            std::swap(ya, yb);
+        }
+        ya -= cap;
+        yb += cap;
+        xa -= half;
+        xb += half;
+    } else {
+        if (xa > xb) {
+            std::swap(xa, xb);
+        }
+        xa -= cap;
+        xb += cap;
+        ya -= half;
+        yb += half;
+    }
+    const box_t b = box(xa, ya, xb, yb);
+    if (replaces()) {
+        fill_box(b);
+        return true;
+    }
+    return blend_box(b);
 }
 
 static bool draw_shape(bool stroke) {
@@ -846,7 +967,7 @@ void screen_stroke(void) {
         cairo_stroke(cr);
         return;
     }
-    if (!draw_shape(true)) {
+    if (!stroke_line() && !draw_shape(true)) {
         use_cairo();
         cairo_stroke(cr);
     }
@@ -877,6 +998,7 @@ void screen_clear(void) {
     if (on_display()) {
         if (cairo_status(cr) == CAIRO_STATUS_SUCCESS) {
             clear(use_pixels());
+            blank = true;
         }
         now.op = CAIRO_OPERATOR_OVER;
     } else {
