@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 #include "Taper.h"
 #include "Utilities.h"
 
@@ -18,6 +21,14 @@ class PeakMeter {
 
     void update(float peak) {
         val = slew.process(peak);
+    }
+
+    void update(const float *src, size_t numFrames, float gain = 1.f) {
+        float peak = 0.f;
+        for (size_t i = 0; i < numFrames; ++i) {
+            peak = std::max(peak, std::fabs(src[i]));
+        }
+        update(peak * gain);
     }
 
     float get() const {
