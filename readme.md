@@ -18,21 +18,24 @@ compared to monome main:
 - screenshots wait until the drawing is finished
 - one `screen.restore()` too many no longer stops all drawing until the next restart
 - the boot animation and a starting script no longer draw at the same time from two threads
+- the info page (K2 in the main menu) no longer shows "!!!" for audio dropouts from before it was opened, such as those while norns starts or an engine loads
+- the connection to maiden no longer uses a full cpu core when norns or sclang closes its output while stopping
 - clocks: cancelling a clock just when it is due no longer causes an error
 
 **audio optimizations**
-- softcut plays and records in blocks, skips finished level and rate changes and stopped heads
-- reverb rewritten to work in blocks, compressor calculates only while it reduces the level
-- mixer skips silent and unchanged levels and needless copies
+- softcut works in blocks instead of single samples: playback, recording, crossfades, speed changes and filters. finished level and rate changes, stopped heads and unused filters are skipped
+- reverb rewritten to work in blocks, it sleeps while there is nothing to hear
+- compressor rewritten to work in blocks, it calculates only while it reduces the level
+- mixer skips silent inputs, unchanged levels and needless copies
 - samples are read front to back without seeking, compressed files load much faster
 - clearing a softcut buffer touches only the parts that were used
 - softcut position updates are sent when the position changes instead of being checked all the time
-- the pitch trackers of the inputs run only while a script uses them
+- the level and pitch trackers in supercollider run only while a script or an engine uses them
 
 **screen optimizations**
 - frames are shown as soon as the script has finished drawing instead of at the next tick. half-finished frames, from more than one `screen.update()` in a redraw, are not shown
-- only the changed rows are sent, unchanged frames are skipped
-- drawing calls go directly to the screen code in batches, plain rectangles are drawn without cairo
+- only the changed rows are sent, unchanged frames are skipped, the display sleeps until there is something new
+- drawing calls go directly to the screen code in batches. rectangles, straight lines and blend modes are drawn without cairo
 - letters and small shapes are remembered and copied instead of being drawn again. each one is first compared with what cairo draws, pixel by pixel, and cairo keeps drawing where they would differ
 - text sizes are remembered instead of waiting for the screen each time
 
@@ -49,6 +52,8 @@ compared to monome main:
 - encoders and keys no longer start a new screensaver thread on every step
 - clock events fire closer to their due time
 - grid and arc leds are sent only when they change
+- midi and crow clock outputs run only when they are switched on
+- level meters and tape positions are sent only when they change
 - idle threads sleep until there is something to do, ableton link sleeps while it is off
 
 **other changes**
@@ -59,17 +64,21 @@ compared to monome main:
 
 | | less cpu work |
 |---|---|
-| softcut, 6 voices playing | 86% |
-| softcut, 6 voices playing and recording | 82% |
-| mixer with reverb | 63% |
-| mixer with compressor | 42% |
+| the whole norns program, no script running | 88%, 86% with a signal at the input |
+| the same with awake / orca / dreamsequence | 82% / 87% / 82% |
+| the same with graintopia / twins | 70% / 55% |
+| softcut, 6 voices playing | 97% |
+| softcut, 6 voices playing and recording | 95% |
+| softcut, 6 voices with changing speeds | 84% |
+| mixer with reverb | 83% |
+| mixer with compressor | 73% |
 | encoder step, the part norns does | 81% |
 | key press, the part norns does | 86% |
 | drawing calls | 64 to 84% |
 | `params:get` and `params:set` | 60% |
-| 15 scripts from the community, everything they do per frame | 28 to 64% |
+| 16 scripts from the community, everything they do per frame | 31 to 65% |
 
-wakeups while idle: about 1690 per second before, 450 now. all of this was counted against v3.0.2 on an emulated arm cpu (cpu work = instructions), not on a real norns.
+wakeups while idle: about 2270 per second before, 850 now, 740 of them come from jack. all of this was counted against v3.0.2 on an emulated arm cpu (cpu work = instructions), not on a real norns. the sound engines of the scripts run in supercollider, a separate program. they are not part of these numbers and need as much cpu as before.
 
 each change is a separate commit: [see them here](https://github.com/danielrigler/norns/compare/main...perf)
 
