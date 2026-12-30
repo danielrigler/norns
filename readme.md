@@ -62,21 +62,21 @@ compared to monome main:
 
 **measured**
 
-| | less cpu work |
+| | cpu work compared to v3.0.2 |
 |---|---|
-| the whole norns program, no script running | 88%, 86% with a signal at the input |
-| the same with awake / orca / dreamsequence | 82% / 63% / 82% |
-| the same with graintopia / twins | 70% / 55% |
-| softcut, 6 voices playing | 97% |
-| softcut, 6 voices playing and recording | 95% |
-| softcut, 6 voices with changing speeds | 84% |
-| mixer with reverb | 83% |
-| mixer with compressor | 73% |
-| encoder step, the part norns does | 81% |
-| key press, the part norns does | 86% |
-| drawing calls | 64 to 84% |
-| `params:get` and `params:set` | 60% |
-| 16 scripts from the community, everything they do per frame | 31 to 65% |
+| the whole norns program, no script running | -88%, -86% with a signal at the input |
+| the same with awake / orca / dreamsequence | -82% / -63% / -82% |
+| the same with graintopia / twins | -70% / -55% |
+| softcut, 6 voices playing | -97% |
+| softcut, 6 voices playing and recording | -95% |
+| softcut, 6 voices with changing speeds | -84% |
+| mixer with reverb | -83% |
+| mixer with compressor | -73% |
+| encoder step, the part norns does | -81% |
+| key press, the part norns does | -86% |
+| drawing calls | -64 to -84% |
+| `params:get` and `params:set` | -60% |
+| 16 scripts from the community, everything they do per frame | -31 to -65% |
 
 wakeups while idle: about 2270 per second before, 850 now, 740 of them come from jack. all of this was counted against v3.0.2 on an emulated arm cpu (cpu work = instructions), not on a real norns. the sound engines of the scripts run in supercollider, a separate program. they are not part of these numbers and need as much cpu as before.
 
