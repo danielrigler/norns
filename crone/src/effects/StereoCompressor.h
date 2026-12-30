@@ -211,7 +211,6 @@ class StereoCompressor_dsp : public dsp {
         ui_interface->closeBox();
     }
 
-    // within 0.0001 dB
     static float log2(float x) {
         union {
             float f;
@@ -225,7 +224,6 @@ class StereoCompressor_dsp : public dsp {
         return static_cast<float>(e) + q * (2.88539124f + s * (0.96158159f + s * (0.59897994f)));
     }
 
-    // for x <= 0
     static float exp2(float x) {
         const float y = std::max(x, -100.0f);
         const int e = static_cast<int>(y - 0.5f);

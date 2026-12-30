@@ -2947,7 +2947,6 @@ void w_handle_screen_refresh() {
     l_report(lvm, l_docall(lvm, 0, 0));
 }
 
-// false while refresh is norns.none
 bool w_wants_screen_refresh() {
     static lua_State *known = NULL;
     static int none;

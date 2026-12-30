@@ -709,7 +709,6 @@ void o_set_comp_param(const char *name, float value) {
     crone_set_compressor_param(name, value);
 }
 
-// what did not change is sent only twice per second
 static bool unchanged(void *last, const void *now, size_t size, int &skipped) {
     if (memcmp(last, now, size) == 0 && ++skipped < 10) {
         return true;

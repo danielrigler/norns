@@ -12,7 +12,7 @@ CronePoll {
 	var <callback; 	// Function; full (private) callback function
 	var <periodic; // Boolean; is this a scheduled/repeating poll or not
 	var <>value;   // last value
-	var <synth; // paused while the poll does not need it
+	var <synth;
 	var awake = true;
 
 	// create and define a new poll.

@@ -27,7 +27,6 @@ class Bus {
         silent = true;
     }
 
-    // samples for code that needs them, zeros if the bus is silent
     void fill(size_t numFrames) {
         if (silent) {
             for (auto &ch : buf) {
@@ -93,13 +92,11 @@ class Bus {
         mix(src, numFrames, ramp);
     }
 
-    // set from pointer array, with smoothed amplitude. gives the peak of each channel
     void setFrom(const float *const src[NumChannels], size_t numFrames, LogRamp &level, float peak[NumChannels]) {
         scale(src, channels().p, numFrames, level, peak);
         silent = std::all_of(peak, peak + NumChannels, [](float x) { return x == 0.f; });
     }
 
-    // copy to pointer array, with smoothed amplitude. gives the peak of each channel
     void mixTo(float *const dst[NumChannels], size_t numFrames, LogRamp &level, float peak[NumChannels]) const {
         if (silent) {
             copyTo(dst, numFrames);
@@ -114,7 +111,6 @@ class Bus {
         scale(src, dst, numFrames, level, peak);
     }
 
-    // set from stereo bus with 2x2 level matrix. gives the peak of each channel
     void stereoMixFrom(const BusT &b, size_t numFrames, const float level[4], float peak[2]) {
         assert(numFrames < BlockSize);
         silent = b.silent;
@@ -133,7 +129,6 @@ class Bus {
         }
     }
 
-    // set from two busses with balance coefficient (linear)
     void xfade(const BusT &a, const BusT &b, size_t numFrames, LogRamp &level) {
         assert(numFrames < BlockSize);
         float ramp[BlockSize];
