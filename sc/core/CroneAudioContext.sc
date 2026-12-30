@@ -9,7 +9,7 @@ CroneAudioContext {
 	// input, output busses
 	var <>in_b, <>out_b;
 	// analysis busses
-	var <>amp_in_b, <>amp_out_b, <>pitch_in_b;
+	var >amp_in_b, >amp_out_b, >pitch_in_b;
 	// input, output, monitor synths
 	var <>in_s, <>out_s, <>mon_s;
 	// analysis synths
@@ -75,7 +75,7 @@ CroneAudioContext {
 		//---- analysis synths
 
 		amp_in_s = Array.fill(2, { |i|
-			Synth.new(\amp_env,
+			Synth.newPaused(\amp_env,
 				[\in, in_b[i].index, \out, amp_in_b[i].index],
 				ig, \addAfter
 			);
@@ -83,7 +83,7 @@ CroneAudioContext {
 
 
 		amp_out_s = Array.fill(2, { |i|
-			Synth.new(\amp_env,
+			Synth.newPaused(\amp_env,
 				//[\in, out_b.index + i, \out, amp_out_b[i].index],
 				[\in, i, \out, amp_out_b[i].index],
 				og, \addAfter
@@ -151,6 +151,14 @@ CroneAudioContext {
 		pitch_in_s.do({ |syn| syn.run(false); });
 	}
 
+	amp_in_b { this.keepAwake([\amp_in_l, \amp_in_r]); ^amp_in_b }
+	amp_out_b { this.keepAwake([\amp_out_l, \amp_out_r]); ^amp_out_b }
+	pitch_in_b { this.keepAwake([\pitch_in_l, \pitch_in_r]); ^pitch_in_b }
+
+	keepAwake { arg names;
+		names.do({ arg name; CronePollRegistry.getPollFromName(name) !? { arg p; p.keepAwake } });
+	}
+
 	registerPoll  { arg name, func, dt=0.1, type=\value;
 		pollNames.add(name);
 		CronePollRegistry.register(name, func, dt, type);
@@ -178,18 +186,18 @@ CroneAudioContext {
 
 		this.registerPoll(\pitch_in_l, {
 			var pitch, clar;
-			#pitch, clar = this.pitch_in_b[0].getnSynchronous(2);
+			#pitch, clar = pitch_in_b[0].getnSynchronous(2);
 			// postln(["pitch_in_l", pitch, clar]);
 			if(clar > 0, { pitch }, {-1});
 		});
 		this.registerPoll(\pitch_in_r, {
 			var pitch, clar;
-			#pitch, clar = this.pitch_in_b[1].getnSynchronous(2);
+			#pitch, clar = pitch_in_b[1].getnSynchronous(2);
 			if(clar > 0, { pitch }, {-1});
 		});
 
-		[\pitch_in_l, \pitch_in_r].do({ arg name, i;
-			CronePollRegistry.getPollFromName(name).synth = pitch_in_s[i];
+		[\amp_in_l, \amp_in_r, \amp_out_l, \amp_out_r, \pitch_in_l, \pitch_in_r].do({ arg name, i;
+			CronePollRegistry.getPollFromName(name).synth = (amp_in_s ++ amp_out_s ++ pitch_in_s)[i];
 		});
 	}
 }

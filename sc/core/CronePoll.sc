@@ -12,7 +12,8 @@ CronePoll {
 	var <callback; 	// Function; full (private) callback function
 	var <periodic; // Boolean; is this a scheduled/repeating poll or not
 	var <>value;   // last value
-	var <>synth;
+	var <synth; // paused while the poll does not need it
+	var awake = true;
 
 	// create and define a new poll.
 	// function argument should return value or data
@@ -59,7 +60,7 @@ CronePoll {
 		postln("starting poll...");
 		if(isRunning.not, {
 			isRunning = true;
-			synth !? { synth.run(true) };
+			this.wake(true);
 			if(periodic, {
 				task.play;
 			});
@@ -67,7 +68,7 @@ CronePoll {
 	}
 
 	stop {
-		synth !? { synth.run(false) };
+		this.wake(false);
 		if(isRunning, {
 			isRunning = false;
 			if(periodic, {
@@ -93,11 +94,32 @@ CronePoll {
 	// triggered by remote client.
 	// sends the last value, and refresh it using the value-function if there is one
 	requestValue {
-		synth !? { synth.run(true) };
-		if(function.notNil, {
-			value = function.value
+		if(awake, {
+			if(function.notNil, {
+				value = function.value
+			});
+			this.sendValue;
+		}, {
+			this.wake(true);
+			SystemClock.sched(0.05, { this.requestValue; nil });
 		});
-		this.sendValue;
+	}
+
+	synth_ { arg syn;
+		synth = syn;
+		awake = false;
+	}
+
+	keepAwake {
+		this.wake(true);
+		synth = nil;
+	}
+
+	wake { arg state;
+		if(synth.notNil and: { awake != state }, {
+			awake = state;
+			synth.run(state);
+		});
 	}
 
 	// send the most recent value

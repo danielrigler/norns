@@ -49,7 +49,6 @@ Engine_PolyPerc : CroneEngine {
 		});
 		
 		this.addCommand("pan", "f", { arg msg;
-		  postln("pan: " ++ msg[1]);
 			pan = msg[1];
 		});
 	}
