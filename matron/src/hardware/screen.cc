@@ -308,9 +308,13 @@ static bool blend_box(const box_t &b) {
 
 static void fill_box(const box_t &b) {
     if (b.x0 < b.x1) {
-        uint32_t *data = use_pixels();
-        for (int y = b.y0; y < b.y1; ++y) {
-            std::fill_n(data + y * W + b.x0, b.x1 - b.x0, level_pixels[now.level]);
+        const uint32_t color = level_pixels[now.level];
+        uint32_t *row = use_pixels() + b.y0 * W + b.x0;
+        for (int y = b.y0; y < b.y1; ++y, row += W) {
+            *row = color;
+            if (b.x1 - b.x0 > 1) {
+                std::fill_n(row + 1, b.x1 - b.x0 - 1, color);
+            }
         }
     }
 }
