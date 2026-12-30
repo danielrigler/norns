@@ -37,6 +37,7 @@ m.enc = function(n,delta)
 end
 
 local xrun_warn_count = 0
+local xrun_checked = 0
 local draw_stats = function()
   screen.level(1)
   if norns.is_norns then
@@ -55,9 +56,13 @@ local draw_stats = function()
   local cpu = math.floor(_norns.audio_get_cpu_load())
   screen.text(tostring(cpu)..'%')
   local xruns = _norns.audio_get_xrun_count()
-  if xruns > 0 then
+  local now = util.time()
+  if now - xrun_checked > 3 then
+    xrun_warn_count = 0
+  elseif xruns > 0 then
     xrun_warn_count = 4
   end
+  xrun_checked = now
   if xrun_warn_count > 0 then 
     screen.move(98,10)
     screen.level(xrun_warn_count * 3)
