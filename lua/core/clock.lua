@@ -214,6 +214,38 @@ end
 
 function clock.add_params()
   local send_midi_clock = {}
+  local midi_out, crow_out
+
+  -- executes midi out (needs a subtick)
+  local function midi_out_loop()
+    while #send_midi_clock > 0 do
+      clock.sync(1/24)
+      for i = 1,#send_midi_clock do
+        local port = send_midi_clock[i]
+        midi.vports[port]:clock()
+      end
+    end
+  end
+
+  -- executes crow sync
+  local function crow_out_loop()
+    while params:get("clock_crow_out") > 1 do
+      clock.sync(1/params:get("clock_crow_out_div"))
+      local out = params:get("clock_crow_out")-1
+      if out > 0 then
+        crow.output[out].volts = 10
+        clock.sleep(60/(2*clock.get_tempo()*params:get("clock_crow_out_div")))
+        crow.output[out].volts = 0
+      end
+    end
+  end
+
+  local function start_crow_out()
+    if params:get("clock_crow_out") > 1 and not clock.threads[crow_out] then
+      crow_out = clock.run(crow_out_loop)
+    end
+  end
+
   params:add_group("CLOCK", 29)
 
   params:add_option("clock_source", "source", {"internal", "midi", "link", "crow"},
@@ -273,6 +305,9 @@ function clock.add_params()
           if not tab.contains(send_midi_clock,i) then
             table.insert(send_midi_clock,i)
           end
+          if not clock.threads[midi_out] then
+            midi_out = clock.run(midi_out_loop)
+          end
         else
           if tab.contains(send_midi_clock,i) then
             table.remove(send_midi_clock,tab.key(send_midi_clock, i))
@@ -308,6 +343,7 @@ function clock.add_params()
   params:set_action("clock_crow_out", function(x)
       --if x>1 then crow.output[x-1].action = "pulse(0.01,8)" end
       norns.state.clock.crow_out = x
+      start_crow_out()
     end)
   params:set_save("clock_crow_out", false)
   params:add_number("clock_crow_out_div", "crow out div", 1, 32,
@@ -329,29 +365,7 @@ function clock.add_params()
 
   params:bang("clock_tempo")
 
-  -- executes crow sync
-  clock.run(function()
-    while true do
-      clock.sync(1/params:get("clock_crow_out_div"))
-      local crow_out = params:get("clock_crow_out")-1
-      if crow_out > 0 then
-        crow.output[crow_out].volts = 10
-        clock.sleep(60/(2*clock.get_tempo()*params:get("clock_crow_out_div")))
-        crow.output[crow_out].volts = 0
-      end
-    end
-  end)
-
-  -- executes midi out (needs a subtick)
-  clock.run(function()
-    while true do
-      clock.sync(1/24)
-      for i = 1,#send_midi_clock do
-        local port = send_midi_clock[i]
-        midi.vports[port]:clock()
-      end
-    end
-  end)
+  start_crow_out()
 
   -- update tempo param value
   clock.run(function()
