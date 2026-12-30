@@ -66,61 +66,52 @@ void MixerClient::process(jack_nframes_t numFrames) {
 
     Commands::mixerCommands.handlePending(this);
 
-    // copy inputs
-    bus.adc_source.setFrom(source[SourceAdc], numFrames, smoothLevels.adc);
-    bus.cut_source.setFrom(source[SourceCut], numFrames, smoothLevels.cut);
-    bus.ext_source.setFrom(source[SourceExt], numFrames, smoothLevels.ext);
+    float peak[2];
+    const auto meter = [&peak](PeakMeter(&m)[2], float gain) {
+        m[0].update(peak[0] * gain);
+        m[1].update(peak[1] * gain);
+    };
 
-    // mix ADC monitor
-    bus.adc_monitor.clear(numFrames);
-    bus.adc_monitor.stereoMixFrom(bus.adc_source, numFrames, staticLevels.monitor_mix);
+    bus.adc_source.setFrom(source[SourceAdc], numFrames, smoothLevels.adc, peak);
+    meter(inPeak, 1.f);
+    bus.cut_source.setFrom(source[SourceCut], numFrames, smoothLevels.cut, peak);
+    meter(cutPeak, 1.f);
+    bus.ext_source.setFrom(source[SourceExt], numFrames, smoothLevels.ext, peak);
+    meter(engPeak, 1.f);
+    bus.adc_monitor.stereoMixFrom(bus.adc_source, numFrames, staticLevels.monitor_mix, peak);
+    meter(monPeak, smoothLevels.monitor.getTarget());
 
-    // copy ADC->ext
-    bus.ext_sink.copyFrom(bus.adc_source, numFrames);
-
-    bus.ins_in.clear(numFrames);
-    // process tape playback
-    bus.tape.clear(numFrames);
+    bus.ins_in.clear();
+    bus.tape.clear();
+    peak[0] = peak[1] = 0.f;
     if (tape.playbackHasFile()) {
-        // FIXME: another stupid pointer array.
-        float *dst[2] = {static_cast<float *>(bus.tape.buf[0]), static_cast<float *>(bus.tape.buf[1])};
+        float *dst[2] = {bus.tape.buf[0], bus.tape.buf[1]};
         tape.reader.process(dst, numFrames);
-        bus.tape.applyGain(numFrames, smoothLevels.tape);
+        bus.tape.setFrom(dst, numFrames, smoothLevels.tape, peak);
         bus.ins_in.addFrom(bus.tape, numFrames);
     }
+    meter(tapePeak, 1.f);
 
     // mix ADC->cut, ext->cut, tape->cut
-    bus.cut_sink.clear(numFrames);
+    bus.cut_sink.clear();
     bus.cut_sink.mixFrom(bus.adc_source, numFrames, smoothLevels.adc_cut);
     bus.cut_sink.mixFrom(bus.ext_source, numFrames, smoothLevels.ext_cut);
     bus.cut_sink.mixFrom(bus.tape, numFrames, smoothLevels.tape_cut);
 
-    processFx(numFrames);
+    StereoBus &dac = processFx(numFrames);
 
     // perform  output
-    bus.dac_sink.mixTo(sink[SinkId::SinkDac], numFrames, smoothLevels.dac);
+    dac.mixTo(sink[SinkId::SinkDac], numFrames, smoothLevels.dac, peak);
+    meter(outPeak, 1.f);
     bus.cut_sink.copyTo(sink[SinkId::SinkCut], numFrames);
-    bus.ext_sink.copyTo(sink[SinkId::SinkExt], numFrames);
+    bus.adc_source.copyTo(sink[SinkId::SinkExt], numFrames);
 
     // process tape record
     if (tape.isWriting()) {
-        const float *src[2] = {(const float *)bus.dac_sink.buf[0], (const float *)bus.dac_sink.buf[1]};
+        dac.fill(numFrames);
+        const float *src[2] = {dac.buf[0], dac.buf[1]};
         tape.writer.process(src, numFrames);
     }
-
-    // update peak meters
-    inPeak[0].update(bus.adc_source.buf[0], numFrames);
-    inPeak[1].update(bus.adc_source.buf[1], numFrames);
-    outPeak[0].update(sink[SinkId::SinkDac][0], numFrames);
-    outPeak[1].update(sink[SinkId::SinkDac][1], numFrames);
-    engPeak[0].update(bus.ext_source.buf[0], numFrames);
-    engPeak[1].update(bus.ext_source.buf[1], numFrames);
-    monPeak[0].update(bus.adc_monitor.buf[0], numFrames, smoothLevels.monitor.getTarget());
-    monPeak[1].update(bus.adc_monitor.buf[1], numFrames, smoothLevels.monitor.getTarget());
-    cutPeak[0].update(bus.cut_source.buf[0], numFrames);
-    cutPeak[1].update(bus.cut_source.buf[1], numFrames);
-    tapePeak[0].update(bus.tape.buf[0], numFrames);
-    tapePeak[1].update(bus.tape.buf[1], numFrames);
 }
 
 void MixerClient::setSampleRate(jack_nframes_t sr) {
@@ -131,21 +122,21 @@ void MixerClient::setSampleRate(jack_nframes_t sr) {
     setFxDefaults();
 }
 
-void MixerClient::processFx(size_t numFrames) {
-    // FIXME: current faust architecture needs stupid pointer arrays.
-    float *pin[2];
-    float *pout[2];
+MixerClient::StereoBus &MixerClient::processFx(size_t numFrames) {
+    const int count = static_cast<int>(numFrames);
     if (enabled.reverb) { // process aux
-        bus.aux_in.clear(numFrames);
+        bus.aux_in.clear();
         bus.aux_in.mixFrom(bus.adc_monitor, numFrames, smoothLevels.monitor_aux);
         bus.aux_in.mixFrom(bus.cut_source, numFrames, smoothLevels.cut_aux);
         bus.aux_in.mixFrom(bus.ext_source, numFrames, smoothLevels.ext_aux);
         bus.aux_in.mixFrom(bus.tape, numFrames, smoothLevels.tape_aux);
-        pin[0] = bus.aux_in.buf[0];
-        pin[1] = bus.aux_in.buf[1];
-        pout[0] = bus.aux_out.buf[0];
-        pout[1] = bus.aux_out.buf[1];
-        reverb.processBlock(pin, pout, static_cast<int>(numFrames));
+        bus.aux_out.silent = bus.aux_in.silent && reverb.sleeping();
+        if (!bus.aux_out.silent) {
+            bus.aux_in.fill(numFrames);
+            float *in[2] = {bus.aux_in.buf[0], bus.aux_in.buf[1]};
+            float *out[2] = {bus.aux_out.buf[0], bus.aux_out.buf[1]};
+            reverb.processBlock(in, out, count, bus.aux_in.silent);
+        }
         bus.ins_in.mixFrom(bus.aux_out, numFrames, smoothLevels.aux);
     }
 
@@ -154,17 +145,19 @@ void MixerClient::processFx(size_t numFrames) {
     bus.ins_in.addFrom(bus.cut_source, numFrames);
     bus.ins_in.addFrom(bus.ext_source, numFrames);
 
-    if (!enabled.comp) { // bypass_insert
-        bus.dac_sink.copyFrom(bus.ins_in, numFrames);
-    } else {
-        pin[0] = bus.ins_in.buf[0];
-        pin[1] = bus.ins_in.buf[1];
-        pout[0] = bus.ins_out.buf[0];
-        pout[1] = bus.ins_out.buf[1];
-        comp.processBlock(pin, pout, static_cast<int>(numFrames));
-        // apply insert wet/dry
-        bus.dac_sink.xfade(bus.ins_in, bus.ins_out, numFrames, smoothLevels.ins_mix);
+    if (!enabled.comp || (bus.ins_in.silent && comp.idle())) { // bypass_insert
+        if (enabled.comp) {
+            smoothLevels.ins_mix.skip(numFrames);
+        }
+        return bus.ins_in;
     }
+    bus.ins_in.fill(numFrames);
+    float *in[2] = {bus.ins_in.buf[0], bus.ins_in.buf[1]};
+    float *out[2] = {bus.ins_out.buf[0], bus.ins_out.buf[1]};
+    comp.processBlock(in, out, count);
+    // apply insert wet/dry
+    bus.dac_sink.xfade(bus.ins_in, bus.ins_out, numFrames, smoothLevels.ins_mix);
+    return bus.dac_sink;
 }
 
 void MixerClient::handleCommand(Commands::CommandPacket *p) {
@@ -240,21 +233,6 @@ void MixerClient::handleCommand(Commands::CommandPacket *p) {
 }
 
 // state constructors
-MixerClient::BusList::BusList() {
-    adc_source.clear();
-    cut_source.clear();
-    ext_source.clear();
-    ext_sink.clear();
-    cut_sink.clear();
-    dac_sink.clear();
-    ins_in.clear();
-    ins_out.clear();
-    aux_in.clear();
-    aux_out.clear();
-    adc_monitor.clear();
-    tape.clear();
-}
-
 MixerClient::SmoothLevelList::SmoothLevelList() {
     adc.setTarget(1.f);
     dac.setTarget(1.f);

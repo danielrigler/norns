@@ -224,6 +224,18 @@ class LogRamp {
         return smooth1pole(x0, y0, b) == y0;
     }
 
+    void fill(float *dst, size_t n) {
+        for (size_t i = 0; i < n; ++i) {
+            dst[i] = update();
+        }
+    }
+
+    void skip(size_t n) {
+        for (size_t i = 0; i < n && !steady(); ++i) {
+            update();
+        }
+    }
+
     float value() const {
         return y0;
     }

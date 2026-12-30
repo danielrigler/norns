@@ -162,7 +162,6 @@ class SoftcutClient : public Client<2, 2> {
     }
 
   private:
-    void clearBusses(size_t numFrames);
     void mixInput(size_t numFrames);
     void mixOutput(size_t numFrames);
 };

@@ -5,7 +5,9 @@
 #ifndef CRONE_BUS_H
 #define CRONE_BUS_H
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 
 #include "Utilities.h"
@@ -19,81 +21,62 @@ class Bus {
 
   public:
     float buf[NumChannels][BlockSize];
+    bool silent = true;
 
-    // clear the entire bus
     void clear() {
-        memset(buf, 0, sizeof(buf));
+        silent = true;
     }
 
-    // clear the first N frames in the bus
-    void clear(size_t numFrames) {
-        assert(numFrames < BlockSize);
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            memset(buf[ch], 0, numFrames * sizeof(float));
-        }
-    }
-
-    // copy from bus, with no scaling (overwrites previous contents)
-    void copyFrom(const Bus &b, size_t numFrames) {
-        assert(numFrames < BlockSize);
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            memcpy(buf[ch], b.buf[ch], numFrames * sizeof(float));
+    // samples for code that needs them, zeros if the bus is silent
+    void fill(size_t numFrames) {
+        if (silent) {
+            for (auto &ch : buf) {
+                memset(ch, 0, numFrames * sizeof(float));
+            }
         }
     }
 
     // copy from bus to pointer array, with no scaling (overwrites previous contents)
-    void copyTo(float *dst[NumChannels], size_t numFrames) const {
+    void copyTo(float *const dst[NumChannels], size_t numFrames) const {
         assert(numFrames < BlockSize);
         for (size_t ch = 0; ch < NumChannels; ++ch) {
-            memcpy(dst[ch], buf[ch], numFrames * sizeof(float));
+            if (silent) {
+                memset(dst[ch], 0, numFrames * sizeof(float));
+            } else {
+                memcpy(dst[ch], buf[ch], numFrames * sizeof(float));
+            }
         }
     }
 
     // sum from bus, without amplitude scaling
     void addFrom(const BusT &b, size_t numFrames) {
         assert(numFrames < BlockSize);
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            for (size_t fr = 0; fr < numFrames; ++fr) {
-                buf[ch][fr] += b.buf[ch][fr];
+        if (b.silent) {
+            return;
+        }
+        if (silent) {
+            b.copyTo(channels().p, numFrames);
+        } else {
+            for (size_t ch = 0; ch < NumChannels; ++ch) {
+                for (size_t fr = 0; fr < numFrames; ++fr) {
+                    buf[ch][fr] += b.buf[ch][fr];
+                }
             }
         }
-    }
-
-    // mix from bus, with fixed amplitude
-    void mixFrom(const BusT &b, size_t numFrames, float level) {
-        const float *src[NumChannels];
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            src[ch] = b.buf[ch];
-        }
-        mixFrom(src, numFrames, level);
+        silent = false;
     }
 
     // mix from bus, with smoothed amplitude
     void mixFrom(const BusT &b, size_t numFrames, LogRamp &level) {
+        if (b.silent) {
+            level.skip(numFrames);
+            return;
+        }
         const float *src[NumChannels];
         for (size_t ch = 0; ch < NumChannels; ++ch) {
             src[ch] = b.buf[ch];
         }
         mixFrom(src, numFrames, level);
-    }
-
-    // apply smoothed amplitude
-    void applyGain(size_t numFrames, LogRamp &level) {
-        float *dst[NumChannels];
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            dst[ch] = buf[ch];
-        }
-        scale(dst, dst, numFrames, level);
-    }
-
-    // mix from pointer array, with fixed amplitude
-    void mixFrom(const float *const src[NumChannels], size_t numFrames, float level) {
-        assert(numFrames < BlockSize);
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            for (size_t fr = 0; fr < numFrames; ++fr) {
-                buf[ch][fr] += src[ch][fr] * level;
-            }
-        }
     }
 
     // mix from pointer array, with smoothed amplitude
@@ -101,148 +84,173 @@ class Bus {
         assert(numFrames < BlockSize);
         if (level.steady()) {
             if (fabsf(level.value()) > silence) {
-                mixFrom(src, numFrames, level.value());
+                mix(src, numFrames, level.value());
             }
             return;
         }
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            const float l = level.update();
-            for (size_t ch = 0; ch < NumChannels; ++ch) {
-                buf[ch][fr] += src[ch][fr] * l;
-            }
-        }
+        float ramp[BlockSize];
+        level.fill(ramp, numFrames);
+        mix(src, numFrames, ramp);
     }
 
-    // set from pointer array, with smoothed amplitude
-    void setFrom(const float *const src[NumChannels], size_t numFrames, LogRamp &level) {
-        float *dst[NumChannels];
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            dst[ch] = buf[ch];
-        }
-        scale(src, dst, numFrames, level);
+    // set from pointer array, with smoothed amplitude. gives the peak of each channel
+    void setFrom(const float *const src[NumChannels], size_t numFrames, LogRamp &level, float peak[NumChannels]) {
+        scale(src, channels().p, numFrames, level, peak);
+        silent = std::all_of(peak, peak + NumChannels, [](float x) { return x == 0.f; });
     }
 
-    // set from pointer array, without scaling
-    void setFrom(const float *const src[NumChannels], size_t numFrames) {
-        assert(numFrames < BlockSize);
-        for (size_t ch = 0; ch < NumChannels; ++ch) {
-            memcpy(buf[ch], src[ch], numFrames * sizeof(float));
+    // copy to pointer array, with smoothed amplitude. gives the peak of each channel
+    void mixTo(float *const dst[NumChannels], size_t numFrames, LogRamp &level, float peak[NumChannels]) const {
+        if (silent) {
+            copyTo(dst, numFrames);
+            level.skip(numFrames);
+            std::fill(peak, peak + NumChannels, 0.f);
+            return;
         }
-    }
-
-    // mix to pointer array, with smoothed amplitude
-    void mixTo(float *dst[NumChannels], size_t numFrames, LogRamp &level) const {
         const float *src[NumChannels];
         for (size_t ch = 0; ch < NumChannels; ++ch) {
             src[ch] = buf[ch];
         }
-        scale(src, dst, numFrames, level);
+        scale(src, dst, numFrames, level, peak);
     }
 
-    // mix from stereo bus with 2x2 level matrix
-    void stereoMixFrom(BusT &b, size_t numFrames, const float level[4]) {
+    // set from stereo bus with 2x2 level matrix. gives the peak of each channel
+    void stereoMixFrom(const BusT &b, size_t numFrames, const float level[4], float peak[2]) {
         assert(numFrames < BlockSize);
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            buf[0][fr] += b.buf[0][fr] * level[0] + b.buf[1][fr] * level[2];
-            buf[1][fr] += b.buf[0][fr] * level[1] + b.buf[1][fr] * level[3];
+        silent = b.silent;
+        for (size_t ch = 0; ch < 2; ++ch) {
+            float max = 0.f;
+            if (!silent) {
+                const float l0 = level[ch];
+                const float l1 = level[ch + 2];
+                for (size_t fr = 0; fr < numFrames; ++fr) {
+                    const float x = b.buf[0][fr] * l0 + b.buf[1][fr] * l1;
+                    buf[ch][fr] = x;
+                    max = std::max(max, fabsf(x));
+                }
+            }
+            peak[ch] = max;
         }
     }
 
-    // mix from two busses with balance coefficient (linear)
-    void xfade(BusT &a, BusT &b, size_t numFrames, LogRamp &level) {
+    // set from two busses with balance coefficient (linear)
+    void xfade(const BusT &a, const BusT &b, size_t numFrames, LogRamp &level) {
         assert(numFrames < BlockSize);
-        float x, y, c;
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            c = level.update();
-            for (size_t ch = 0; ch < NumChannels; ++ch) {
-                x = a.buf[ch][fr];
-                y = b.buf[ch][fr];
-                buf[ch][fr] = x + (y - x) * c;
+        float ramp[BlockSize];
+        level.fill(ramp, numFrames);
+        for (size_t ch = 0; ch < NumChannels; ++ch) {
+            for (size_t fr = 0; fr < numFrames; ++fr) {
+                const float x = a.buf[ch][fr];
+                buf[ch][fr] = x + (b.buf[ch][fr] - x) * ramp[fr];
             }
         }
-    }
-
-    // mix from two busses with balance coefficient (equal power)
-    void xfadeEp(BusT &a, BusT &b, size_t numFrames, LogRamp &level) {
-        assert(numFrames < BlockSize);
-        float x, y, l, c, d;
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            l = level.update() * (float)M_PI_2;
-            c = sinf(l);
-            d = cosf(l);
-            for (size_t ch = 0; ch < NumChannels; ++ch) {
-                x = a.buf[ch][fr];
-                y = b.buf[ch][fr];
-                buf[ch][fr] = x * c + y * d;
-            }
-        }
-    }
-
-    // mix from mono->stereo bus, with level and pan (linear)
-    void panMixFrom(const Bus<1, BlockSize> &a, size_t numFrames, LogRamp &level, LogRamp &pan) {
-        assert(numFrames < BlockSize);
-        static_assert(NumChannels > 1, "using panMixFrom() on mono bus");
-        float l, c, x;
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            x = a.buf[0][fr];
-            l = level.update();
-            c = pan.update();
-            buf[0][fr] += x * l * (1.f - c);
-            buf[1][fr] += x * l * c;
-        }
+        silent = false;
     }
 
     // mix from mono->stereo bus, with level and pan (equal power)
     void panMixEpFrom(const Bus<1, BlockSize> &a, size_t numFrames, LogRamp &level, LogRamp &pan) {
         assert(numFrames < BlockSize);
         static_assert(NumChannels > 1, "using panMixFrom() on mono bus");
-        const float *x = a.buf[0];
+        const float *x[2] = {a.buf[0], a.buf[0]};
+        const bool levelSteady = level.steady();
         if (pan.steady()) {
-            const float c = cosf(pan.value() * (float)M_PI_2);
-            const float s = sinf(pan.value() * (float)M_PI_2);
-            if (level.steady()) {
-                const float l = level.value() * c;
-                const float r = level.value() * s;
-                for (size_t fr = 0; fr < numFrames; ++fr) {
-                    buf[0][fr] += x[fr] * l;
-                    buf[1][fr] += x[fr] * r;
+            const float g[2] = {cosf(pan.value() * (float)M_PI_2), sinf(pan.value() * (float)M_PI_2)};
+            if (levelSteady) {
+                if (fabsf(level.value()) <= silence) {
+                    return;
                 }
-                return;
+                mix(x[0], buf[0], numFrames, level.value() * g[0]);
+                mix(x[1], buf[1], numFrames, level.value() * g[1]);
+            } else {
+                float ramp[2][BlockSize];
+                level.fill(ramp[0], numFrames);
+                for (size_t fr = 0; fr < numFrames; ++fr) {
+                    ramp[1][fr] = ramp[0][fr] * g[1];
+                    ramp[0][fr] *= g[0];
+                }
+                mix(x[0], buf[0], numFrames, ramp[0]);
+                mix(x[1], buf[1], numFrames, ramp[1]);
             }
+        } else {
             for (size_t fr = 0; fr < numFrames; ++fr) {
-                const float y = x[fr] * level.update();
-                buf[0][fr] += y * c;
-                buf[1][fr] += y * s;
+                const float y = x[0][fr] * level.update();
+                const float c = pan.update() * (float)M_PI_2;
+                const float l = y * cosf(c);
+                const float r = y * sinf(c);
+                buf[0][fr] = silent ? l : buf[0][fr] + l;
+                buf[1][fr] = silent ? r : buf[1][fr] + r;
             }
-            return;
         }
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            const float y = x[fr] * level.update();
-            const float c = pan.update() * (float)M_PI_2;
-            buf[0][fr] += y * cosf(c);
-            buf[1][fr] += y * sinf(c);
-        }
+        silent = false;
     }
 
   private:
     static constexpr float silence = 1e-12f;
 
-    static void scale(const float *const src[NumChannels], float *const dst[NumChannels], size_t numFrames, LogRamp &level) {
+    struct Channels {
+        float *p[NumChannels];
+    };
+
+    Channels channels() {
+        Channels c;
+        for (size_t ch = 0; ch < NumChannels; ++ch) {
+            c.p[ch] = buf[ch];
+        }
+        return c;
+    }
+
+    static float at(float level, size_t) {
+        return level;
+    }
+
+    static float at(const float *level, size_t fr) {
+        return level[fr];
+    }
+
+    template <typename Level>
+    void mix(const float *src, float *dst, size_t numFrames, Level level) const {
+        if (silent) {
+            for (size_t fr = 0; fr < numFrames; ++fr) {
+                dst[fr] = src[fr] * at(level, fr);
+            }
+        } else {
+            for (size_t fr = 0; fr < numFrames; ++fr) {
+                dst[fr] += src[fr] * at(level, fr);
+            }
+        }
+    }
+
+    template <typename Level>
+    void mix(const float *const src[NumChannels], size_t numFrames, Level level) {
+        for (size_t ch = 0; ch < NumChannels; ++ch) {
+            mix(src[ch], buf[ch], numFrames, level);
+        }
+        silent = false;
+    }
+
+    template <typename Level>
+    static float scale(const float *src, float *dst, size_t numFrames, Level level) {
+        float max = 0.f;
+        for (size_t fr = 0; fr < numFrames; ++fr) {
+            const float x = src[fr] * at(level, fr);
+            dst[fr] = x;
+            max = std::max(max, fabsf(x));
+        }
+        return max;
+    }
+
+    static void scale(const float *const src[NumChannels], float *const dst[NumChannels], size_t numFrames, LogRamp &level, float peak[NumChannels]) {
         assert(numFrames < BlockSize);
         if (level.steady()) {
-            const float l = level.value();
             for (size_t ch = 0; ch < NumChannels; ++ch) {
-                for (size_t fr = 0; fr < numFrames; ++fr) {
-                    dst[ch][fr] = src[ch][fr] * l;
-                }
+                peak[ch] = scale(src[ch], dst[ch], numFrames, level.value());
             }
             return;
         }
-        for (size_t fr = 0; fr < numFrames; ++fr) {
-            const float l = level.update();
-            for (size_t ch = 0; ch < NumChannels; ++ch) {
-                dst[ch][fr] = src[ch][fr] * l;
-            }
+        float ramp[BlockSize];
+        level.fill(ramp, numFrames);
+        for (size_t ch = 0; ch < NumChannels; ++ch) {
+            peak[ch] = scale(src[ch], dst[ch], numFrames, (const float *)ramp);
         }
     }
 };

@@ -27,6 +27,16 @@ static inline void clamp(float &x, const float min, const float max) {
     x = std::max(min, std::min(max, x));
 }
 
+static bool isSilent(const float *x, size_t n) {
+    uint32_t bits = 0;
+    for (size_t i = 0; i < n; ++i) {
+        uint32_t b;
+        memcpy(&b, x + i, sizeof(b));
+        bits |= b;
+    }
+    return (bits & INT32_MAX) == 0;
+}
+
 crone::SoftcutClient::SoftcutClient()
     : Client<2, 2>("softcut") {
     bufIdx[0] = BufDiskWorker::registerBuffer(buf[0], BufFrames);
@@ -48,12 +58,11 @@ crone::SoftcutClient::SoftcutClient()
 
 void crone::SoftcutClient::process(jack_nframes_t numFrames) {
     Commands::softcutCommands.handlePending(this);
-    clearBusses(numFrames);
     mixInput(numFrames);
     // process softcuts (overwrites output bus)
     for (int v = 0; v < NumVoices; ++v) {
         if (enabled[v]) {
-            cut.processBlock(v, input[v].buf[0], output[v].buf[0], static_cast<int>(numFrames));
+            output[v].silent = !cut.processBlock(v, input[v].silent ? nullptr : input[v].buf[0], output[v].buf[0], static_cast<int>(numFrames));
         }
     }
     mixOutput(numFrames);
@@ -76,18 +85,17 @@ void crone::SoftcutClient::setSampleRate(jack_nframes_t sr) {
     cut.setSampleRate(sr);
 }
 
-void crone::SoftcutClient::clearBusses(size_t numFrames) {
-    mix.clear(numFrames);
-    for (auto &b : input) {
-        b.clear(numFrames);
-    }
-}
-
 void crone::SoftcutClient::mixInput(size_t numFrames) {
+    const bool quiet[2] = {isSilent(source[SourceAdc][0], numFrames), isSilent(source[SourceAdc][1], numFrames)};
     for (int dst = 0; dst < NumVoices; ++dst) {
+        input[dst].clear();
         if (cut.getRecFlag(dst) && enabled[dst]) {
             for (int ch = 0; ch < 2; ++ch) {
-                input[dst].mixFrom(&source[SourceAdc][ch], numFrames, inLevel[ch][dst]);
+                if (quiet[ch]) {
+                    inLevel[ch][dst].skip(numFrames);
+                } else {
+                    input[dst].mixFrom(&source[SourceAdc][ch], numFrames, inLevel[ch][dst]);
+                }
             }
             for (int src = 0; src < NumVoices; ++src) {
                 if (cut.getPlayFlag(src) && enabled[src]) {
@@ -99,6 +107,7 @@ void crone::SoftcutClient::mixInput(size_t numFrames) {
 }
 
 void crone::SoftcutClient::mixOutput(size_t numFrames) {
+    mix.clear();
     for (int v = 0; v < NumVoices; ++v) {
         if (cut.getPlayFlag(v) && enabled[v]) {
             mix.panMixEpFrom(output[v], numFrames, outLevel[v], outPan[v]);

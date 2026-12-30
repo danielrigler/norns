@@ -51,7 +51,7 @@ class MixerClient : public Client<6, 6> {
     void setSampleRate(jack_nframes_t) override;
 
   private:
-    void processFx(size_t numFrames);
+    StereoBus &processFx(size_t numFrames);
     void setFxDefaults();
 
   private:
@@ -67,7 +67,6 @@ class MixerClient : public Client<6, 6> {
         StereoBus cut_source;
         StereoBus ext_source;
         // sinks
-        StereoBus ext_sink;
         StereoBus cut_sink;
         StereoBus dac_sink;
         // fx I/O
@@ -79,7 +78,6 @@ class MixerClient : public Client<6, 6> {
         StereoBus adc_monitor;
         // tape playback
         StereoBus tape;
-        BusList();
     };
     BusList bus;
 
