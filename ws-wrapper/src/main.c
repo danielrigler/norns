@@ -7,6 +7,7 @@
  */
 
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -88,6 +89,9 @@ void *loop_rx(void *p) {
             if (buf != NULL) {
                 nng_free(buf, nb);
             }
+            if (rv == NNG_ECLOSED) {
+                return NULL;
+            }
             continue;
         }
         if (write(pipe_rx[PIPE_WRITE], buf, nb) < 0) {
@@ -101,9 +105,8 @@ void *loop_tx(void *p) {
     (void)p;
     char buf[PIPE_BUF_SIZE];
     int rv;
-    size_t nb;
-    while (1) {
-        nb = read(pipe_tx[PIPE_READ], buf, PIPE_BUF_SIZE - 1);
+    ssize_t nb;
+    while ((nb = read(pipe_tx[PIPE_READ], buf, PIPE_BUF_SIZE - 1)) > 0 || (nb < 0 && errno == EINTR)) {
         if (nb > 0) {
             buf[nb] = '\0';
             printf("%s", buf);
@@ -112,6 +115,7 @@ void *loop_tx(void *p) {
             }
         }
     }
+    return NULL;
 }
 
 void launch_thread(pthread_t *tid, void *(*start_routine)(void *), void *data) {
