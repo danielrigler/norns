@@ -709,6 +709,16 @@ void o_set_comp_param(const char *name, float value) {
     crone_set_compressor_param(name, value);
 }
 
+// what did not change is sent only twice per second
+static bool unchanged(void *last, const void *now, size_t size, int &skipped) {
+    if (memcmp(last, now, size) == 0 && ++skipped < 10) {
+        return true;
+    }
+    memcpy(last, now, size);
+    skipped = 0;
+    return false;
+}
+
 // internal poll callbacks
 void o_poll_callback_vu(uint8_t in0, uint8_t in1, uint8_t out0, uint8_t out1,
                         uint8_t eng0, uint8_t eng1, uint8_t mon0, uint8_t mon1,
@@ -727,6 +737,11 @@ void o_poll_callback_vu(uint8_t in0, uint8_t in1, uint8_t out0, uint8_t out1,
     levels.bytes[10] = tape0;
     levels.bytes[11] = tape1;
 
+    static crone_vu_t last;
+    static int skipped = 0;
+    if (unchanged(&last, &levels, sizeof(levels), skipped)) {
+        return;
+    }
     union event_data *ev = event_data_new(EVENT_POLL_IO_LEVELS);
     ev->poll_io_levels.value = levels;
     event_post(ev);
@@ -734,6 +749,12 @@ void o_poll_callback_vu(uint8_t in0, uint8_t in1, uint8_t out0, uint8_t out1,
 
 void o_poll_callback_tape_status(int play_state, float play_pos_s, float play_len_s,
                                  int rec_state, float rec_pos_s, int loop_enabled) {
+    const float status[] = {(float)play_state, play_pos_s, play_len_s, (float)rec_state, rec_pos_s, (float)loop_enabled};
+    static float last[6];
+    static int skipped = 0;
+    if (unchanged(last, status, sizeof(status), skipped)) {
+        return;
+    }
     union event_data *ev = event_data_new(EVENT_TAPE_STATUS);
     ev->tape_status.play_state = play_state;
     ev->tape_status.play_pos_s = play_pos_s;

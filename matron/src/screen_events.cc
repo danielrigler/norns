@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -46,6 +47,8 @@ static std::unordered_map<std::string, text_size> text_sizes;
 #define TEXT_SIZES_MAX 512
 
 #define PRESENT_MS 8
+#define LATEST_MS 12
+static int64_t waiting_since = 0;
 static thread_local int64_t update_time = 0;
 
 static int64_t now_ms() {
@@ -73,7 +76,11 @@ static pthread_cond_t screen_q_nonempty;
 static void screen_events_emergency_clear();
 
 void screen_events_init() {
-    pthread_cond_init(&screen_q_nonempty, NULL);
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&screen_q_nonempty, &attr);
+    pthread_condattr_destroy(&attr);
     if (pthread_create(&screen_event_thread, NULL, screen_event_loop, 0)) {
         fprintf(stderr, "SCREEN: error creating thread\n");
     }
@@ -155,7 +162,16 @@ void *screen_event_loop(void *x) {
         int n = 0;
         pthread_mutex_lock(&screen_q_lock);
         while (!screen_q_ready) {
-            pthread_cond_wait(&screen_q_nonempty, &screen_q_lock);
+            if (!waiting_since) {
+                pthread_cond_wait(&screen_q_nonempty, &screen_q_lock);
+                continue;
+            }
+            const int64_t until = waiting_since + LATEST_MS;
+            const struct timespec ts = {(time_t)(until / 1000), (long)(until % 1000) * 1000000};
+            if (pthread_cond_timedwait(&screen_q_nonempty, &screen_q_lock, &ts) == ETIMEDOUT) {
+                waiting_since = 0;
+                screen_present();
+            }
         }
         while (n < SCREEN_BATCH_SIZE && screen_q_rd != screen_q_wr) {
             screen_event_data_pop(&batch[n++]);
@@ -173,8 +189,15 @@ void handle_screen_event(struct screen_event_data *ev) {
     switch (ev->type) {
     case SCREEN_EVENT_UPDATE:
         screen_update();
+        if (!waiting_since) {
+            waiting_since = now_ms();
+        } else if (now_ms() - waiting_since >= LATEST_MS) {
+            waiting_since = 0;
+            screen_present();
+        }
         break;
     case SCREEN_EVENT_PRESENT:
+        waiting_since = 0;
         screen_present();
         break;
     case SCREEN_EVENT_SAVE:

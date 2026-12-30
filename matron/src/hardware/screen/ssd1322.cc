@@ -15,7 +15,7 @@ static uint32_t *surface_buffer = NULL;
 static uint32_t *staged_buffer = NULL;
 static bool staged = false;
 static bool staged_color = false;
-static int64_t staged_since = 0;
+static bool refresh_wanted = true;
 static struct gpiod_chip *gpio_0;
 static struct gpiod_line *gpio_dc;
 static struct gpiod_line *gpio_reset;
@@ -134,13 +134,6 @@ static void *ssd1322_thread_run(void *p) {
 
     while (spidev_buffer) {
         int64_t now = now_ns();
-
-        pthread_mutex_lock(&surface_lock);
-        if (staged && now - staged_since >= TICK_NS / 2) {
-            show_staged();
-        }
-        pthread_mutex_unlock(&surface_lock);
-
         const bool full = now >= next_full && !should_turn_on;
 
         if (full || (display_dirty && now >= next_frame)) {
@@ -151,7 +144,7 @@ static void *ssd1322_thread_run(void *p) {
             }
         }
 
-        if (now >= next_tick) {
+        if (refresh_wanted && now >= next_tick) {
             event_post_screen_refresh();
             next_tick += TICK_NS;
             if (next_tick < now) {
@@ -160,7 +153,13 @@ static void *ssd1322_thread_run(void *p) {
         }
 
         pthread_mutex_lock(&surface_lock);
-        const int64_t wake = display_dirty && next_frame < next_tick ? next_frame : next_tick;
+        int64_t wake = next_full;
+        if (display_dirty && next_frame < wake) {
+            wake = next_frame;
+        }
+        if (refresh_wanted && next_tick < wake) {
+            wake = next_tick;
+        }
         if (wake > now_ns()) {
             struct timespec ts;
             ts.tv_sec = wake / 1000000000;
@@ -321,6 +320,13 @@ void ssd1322_present() {
     pthread_mutex_unlock(&surface_lock);
 }
 
+void ssd1322_set_refresh(bool wanted) {
+    pthread_mutex_lock(&surface_lock);
+    refresh_wanted = wanted;
+    pthread_cond_signal(&surface_changed);
+    pthread_mutex_unlock(&surface_lock);
+}
+
 void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_color) {
     pthread_mutex_lock(&surface_lock);
 
@@ -336,10 +342,7 @@ void ssd1322_update(cairo_surface_t *surface_pointer, bool surface_may_have_colo
 
         memcpy(staged_buffer, cairo_image_surface_get_data(surface_pointer), SURFACE_BUFFER_LEN);
         staged_color = surface_may_have_color;
-        if (!staged) {
-            staged = true;
-            staged_since = now_ns();
-        }
+        staged = true;
     } else {
         fprintf(stderr, "%s: staged_buffer (%p) surface_pointer (%p)\n", __func__, staged_buffer, surface_pointer);
     }

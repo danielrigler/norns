@@ -2947,6 +2947,26 @@ void w_handle_screen_refresh() {
     l_report(lvm, l_docall(lvm, 0, 0));
 }
 
+// false while refresh is norns.none
+bool w_wants_screen_refresh() {
+    static lua_State *known = NULL;
+    static int none;
+    if (known != lvm) {
+        if (lua_getglobal(lvm, "norns") == LUA_TTABLE) {
+            lua_getfield(lvm, -1, "none");
+            none = luaL_ref(lvm, LUA_REGISTRYINDEX);
+            known = lvm;
+        }
+        lua_pop(lvm, 1);
+        return true;
+    }
+    lua_getglobal(lvm, "refresh");
+    lua_rawgeti(lvm, LUA_REGISTRYINDEX, none);
+    const bool wanted = !lua_rawequal(lvm, -1, -2);
+    lua_pop(lvm, 2);
+    return wanted;
+}
+
 void w_handle_custom_weave(struct event_custom *ev) {
     // call the externally defined `op` function passing in the current lua
     // state

@@ -749,6 +749,12 @@ void screen_present(void) {
 #endif
 }
 
+void screen_set_refresh(bool wanted) {
+#ifndef NORNS_DESKTOP
+    ssd1322_set_refresh(wanted);
+#endif
+}
+
 void screen_save(void) {
     if (on_display()) {
         saved.push_back(now);

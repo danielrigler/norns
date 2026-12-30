@@ -14,6 +14,7 @@
 #include "events.h"
 #include "oracle.h"
 #include "screen_events.h"
+#include "hardware/screen.h"
 #include "stat.h"
 #include "weaver.h"
 
@@ -50,6 +51,7 @@ static void handle_event(union event_data *ev);
 static void handle_engine_report(void);
 
 static std::atomic<bool> screen_refresh_pending{false};
+static bool screen_refresh_wanted = true;
 
 // add an event data struct to the end of the event queue
 // *does* allocate queue node memory!
@@ -218,6 +220,11 @@ void event_loop(void) {
             handle_event(ev);
         }
         screen_event_present(events_pending);
+        const bool wanted = w_wants_screen_refresh();
+        if (wanted != screen_refresh_wanted) {
+            screen_refresh_wanted = wanted;
+            screen_set_refresh(wanted);
+        }
     }
 }
 
