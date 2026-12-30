@@ -65,7 +65,7 @@ compared to monome main:
 | | less cpu work |
 |---|---|
 | the whole norns program, no script running | 88%, 86% with a signal at the input |
-| the same with awake / orca / dreamsequence | 82% / 87% / 82% |
+| the same with awake / orca / dreamsequence | 82% / 63% / 82% |
 | the same with graintopia / twins | 70% / 55% |
 | softcut, 6 voices playing | 97% |
 | softcut, 6 voices playing and recording | 95% |
