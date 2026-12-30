@@ -211,6 +211,36 @@ class StereoCompressor_dsp : public dsp {
         ui_interface->closeBox();
     }
 
+    // within 0.0001 dB
+    static float log2(float x) {
+        union {
+            float f;
+            int i;
+        } u = {x};
+        const int e = (u.i - 0x3f3504f3) >> 23;
+        u.i -= e * (1 << 23);
+        const float f = u.f - 1.0f;
+        const float q = f / (2.0f + f);
+        const float s = q * q;
+        return static_cast<float>(e) + q * (2.88539124f + s * (0.96158159f + s * (0.59897994f)));
+    }
+
+    // for x <= 0
+    static float exp2(float x) {
+        const float y = std::max(x, -100.0f);
+        const int e = static_cast<int>(y - 0.5f);
+        const float f = y - static_cast<float>(e);
+        union {
+            int i;
+            float f;
+        } u = {(e + 127) << 23};
+        return u.f * (1.0f + f * (0.693147182f + f * (0.240226462f + f * (0.0555033237f + f * (0.00961817987f + f * 0.00133335581f)))));
+    }
+
+    bool idle() const {
+        return fRec1[1] < 1e-9f && fRec0[1] > -1e-6f;
+    }
+
     virtual void compute(int count, FAUSTFLOAT **inputs, FAUSTFLOAT **outputs) {
         FAUSTFLOAT *input0 = inputs[0];
         FAUSTFLOAT *input1 = inputs[1];
@@ -225,20 +255,49 @@ class StereoCompressor_dsp : public dsp {
         float fSlow6 = std::exp((0.0f - (fConst2 / float(fVslider4))));
         float fSlow7 = float(fVslider5);
         float fThresh = std::pow(10.0f, (0.0500000007f * fSlow7));
-        for (int i = 0; (i < count); i = (i + 1)) {
-            float fTemp0 = float(input1[i]);
-            float fTemp1 = float(input0[i]);
-            float fTemp2 = std::fabs((std::fabs((fSlow0 * fTemp0)) + std::fabs((fSlow0 * fTemp1))));
-            float fTemp3 = ((fRec1[1] > fTemp2) ? fSlow6 : fSlow5);
-            fRec2[0] = ((fTemp3 * fRec2[1]) + ((1.0f - fTemp3) * fTemp2));
-            fRec1[0] = fRec2[0];
-            fRec0[0] = ((fSlow3 * fRec0[1]) + ((fRec1[0] > fThresh) ? (fSlow4 * ((20.0f * std::log10(fRec1[0])) - fSlow7)) : 0.0f));
-            float fTemp4 = (fRec0[0] > -1e-6f) ? 1.0f : std::exp(0.115129255f * fRec0[0]);
-            output0[i] = FAUSTFLOAT((fSlow1 * (fTemp4 * fTemp1)));
-            output1[i] = FAUSTFLOAT((fSlow1 * (fTemp4 * fTemp0)));
-            fRec2[1] = fRec2[0];
-            fRec1[1] = fRec1[0];
-            fRec0[1] = fRec0[0];
+        const float perOctave = 6.02059991f;
+        while (count > 0) {
+            constexpr int Block = 128;
+            const int n = std::min(count, Block);
+            float env[Block], gain[Block];
+            float e = fRec1[1];
+            float loudest = 0.0f;
+            for (int i = 0; i < n; ++i) {
+                const float level = fSlow0 * (std::fabs(input0[i]) + std::fabs(input1[i]));
+                const float c = e > level ? fSlow6 : fSlow5;
+                e = level + c * (e - level);
+                env[i] = e;
+                loudest = std::max(loudest, e);
+            }
+            fRec1[1] = fRec2[1] = e;
+
+            float r = fRec0[1];
+            if (loudest <= fThresh && r > -1e-6f) {
+                for (int i = 0; i < n; ++i) {
+                    r *= fSlow3;
+                    output0[i] = fSlow1 * input0[i];
+                    output1[i] = fSlow1 * input1[i];
+                }
+            } else {
+                for (int i = 0; i < n; ++i) {
+                    gain[i] = env[i] > fThresh ? fSlow4 * (perOctave * log2(env[i]) - fSlow7) : 0.0f;
+                }
+                for (int i = 0; i < n; ++i) {
+                    r = fSlow3 * r + gain[i];
+                    env[i] = r;
+                }
+                for (int i = 0; i < n; ++i) {
+                    const float g = fSlow1 * exp2(env[i] * (1.0f / perOctave));
+                    output0[i] = g * input0[i];
+                    output1[i] = g * input1[i];
+                }
+            }
+            fRec0[1] = r;
+            input0 += n;
+            input1 += n;
+            output0 += n;
+            output1 += n;
+            count -= n;
         }
     }
 };
@@ -261,6 +320,10 @@ class StereoCompressor {
 
     void processBlock(float **in, float **out, int numSamples) {
         _dsp.compute(numSamples, in, out);
+    }
+
+    bool idle() const {
+        return _dsp.idle();
     }
 
     int getNumInputs() {
