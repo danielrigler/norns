@@ -90,6 +90,10 @@ struct stamp_t {
     }
 };
 
+struct area_t {
+    int x0, y0, x1, y1;
+};
+
 class teacher_t {
   public:
     cairo_t *cr;
@@ -110,20 +114,22 @@ class teacher_t {
     }
 
     template <typename Draw>
-    bool learn(stamp_t &stamp, int ox, int oy, int from, int to, Draw &&draw) {
-        from = std::min(std::max(from, 0), H);
-        to = std::min(std::max(to, from), H);
-        std::fill_n(data + from * W, (to - from) * W, 0xff000000u);
+    bool learn(stamp_t &stamp, int ox, int oy, area_t area, Draw &&draw) {
+        const int from = std::min(std::max(area.y0, 0), H), to = std::min(std::max(area.y1, from), H);
+        const int left = std::min(std::max(area.x0, 0), W), right = std::min(std::max(area.x1, left), W);
+        for (int y = from; y < to; ++y) {
+            std::fill(data + y * W + left, data + y * W + right, 0xff000000u);
+        }
         render(0xffffffffu, draw);
         stamp.x0 = stamp.y0 = 1 << 14;
         stamp.x1 = stamp.y1 = -(1 << 14);
         int top = H, bottom = 0;
         for (int y = from; y < to; ++y) {
             const uint32_t *row = data + y * W;
-            for (int x = 0; x < W;) {
+            for (int x = left; x < right;) {
                 const uint8_t cover = row[x] & 0xff;
                 const int start = x;
-                while (++x < W && row[x] == row[start]) {
+                while (++x < right && row[x] == row[start]) {
                 }
                 if (cover != 0) {
                     stamp.runs.push_back({(int16_t)(start - ox), (int16_t)(y - oy), (uint16_t)(x - start), cover});
@@ -142,22 +148,30 @@ class teacher_t {
         stamp.y0 = top - oy;
         stamp.y1 = bottom - oy;
         uint32_t color = 0xff999999u;
-        const int first = top * W, size = (bottom - top) * W;
-        for (int i = first; i < first + size; ++i) {
+        const auto each = [&](auto &&use) {
+            for (int y = top; y < bottom; ++y) {
+                for (int i = y * W + left; i < y * W + right; ++i) {
+                    use(i);
+                }
+            }
+        };
+        each([&](int i) {
             const uint32_t cover = data[i] & 0xff;
             before[i] = noise();
             if (cover != 0 && cover != 255) {
                 before[i] = telling(255 - cover, before[i]);
                 color = telling_level(cover, color);
             }
-        }
-        std::copy_n(before + first, size, data + first);
+            data[i] = before[i];
+        });
         render(color, draw);
         for (const uint32_t half : {0x800080u, 0x7f007fu}) {
             stamp.half = half;
-            std::copy_n(before + first, size, after + first);
+            each([&](int i) { after[i] = before[i]; });
             stamp.draw(after, ox, oy, color);
-            if (memcmp(after + first, data + first, size * sizeof(uint32_t)) == 0) {
+            bool equal = true;
+            each([&](int i) { equal = equal && after[i] == data[i]; });
+            if (equal) {
                 return ok();
             }
         }
@@ -370,7 +384,7 @@ class letters_t {
         g.bearing = e.x_bearing;
         g.width = e.width;
         g.ink = e.width != 0 && e.height != 0;
-        g.ok = teacher.learn(g.stamp, ox, oy, 0, H, [&](cairo_t *cr) {
+        g.ok = teacher.learn(g.stamp, ox, oy, {0, 0, W, H}, [&](cairo_t *cr) {
             cairo_move_to(cr, ox + (phase & 0xff) / 256.0, oy + (phase >> 8) / 256.0);
             cairo_show_text(cr, text);
         });
@@ -465,14 +479,15 @@ class shapes_t {
         }
         seen_t &before = seen[h & (SEEN - 1)];
         if (before.hash != h) {
-            before = {h, frame, 1};
+            before = {h, frame, 1, 1};
             return false;
         }
         if (before.frame != frame) {
             before.frame = frame;
+            before.hits = 0;
             ++before.frames;
         }
-        if (before.frames < 3) {
+        if (++before.hits < 4 && before.frames < 3) {
             return false;
         }
         if (count >= SLOTS / 2 || runs > MAX_RUNS) {
@@ -496,7 +511,7 @@ class shapes_t {
         cairo_set_miter_limit(cr, style.miter);
         cairo_identity_matrix(cr);
         cairo_translate(cr, tx, ty);
-        s->ok = teacher.learn(s->stamp, ox, oy, top, bottom, [&](cairo_t *c) {
+        s->ok = teacher.learn(s->stamp, ox, oy, area, [&](cairo_t *c) {
             replay(c, ops);
             if (stroke) {
                 cairo_stroke(c);
@@ -526,14 +541,14 @@ class shapes_t {
 
     std::unique_ptr<shape_t> slots[SLOTS];
     struct seen_t {
-        uint32_t hash, frame, frames;
-    } seen[SEEN] = {{0, 0, 0}};
+        uint32_t hash, frame, frames, hits;
+    } seen[SEEN] = {{0, 0, 0, 0}};
     uint32_t frame = 0;
     int count = 0;
     size_t runs = 0;
     uint32_t key[MAX_OPS * 13 + 16];
     int length = 0;
-    int top, bottom;
+    area_t area;
 
     void put(double v) {
         memcpy(key + length, &v, sizeof(v));
@@ -567,8 +582,8 @@ class shapes_t {
                 x += to_fixed(a[0]);
                 y += to_fixed(a[1]);
                 if (!tracked) {
-                    miny = INT32_MIN / 2;
-                    maxy = INT32_MAX / 2;
+                    minx = miny = INT32_MIN / 2;
+                    maxx = maxy = INT32_MAX / 2;
                 }
                 break;
             case 'r':
@@ -591,11 +606,14 @@ class shapes_t {
                     put(a[i]);
                 }
                 if (o.type == 'a') {
-                    miny = std::min(miny, to_fixed(a[1] + ty - fabs(a[2])));
-                    maxy = std::max(maxy, to_fixed(a[1] + ty + fabs(a[2])));
+                    const double radius = fabs(a[2]);
+                    minx = std::min(minx, to_fixed(a[0] + tx - radius));
+                    maxx = std::max(maxx, to_fixed(a[0] + tx + radius));
+                    miny = std::min(miny, to_fixed(a[1] + ty - radius));
+                    maxy = std::max(maxy, to_fixed(a[1] + ty + radius));
                 } else {
-                    miny = INT32_MIN / 2;
-                    maxy = INT32_MAX / 2;
+                    minx = miny = INT32_MIN / 2;
+                    maxx = maxy = INT32_MAX / 2;
                 }
                 continue;
             }
@@ -631,10 +649,10 @@ class shapes_t {
         const bool sharp = style.join == CAIRO_LINE_JOIN_MITER && style.miter >= 2;
         const double reach = stroke ? style.line_width * std::max(1.0, style.join == CAIRO_LINE_JOIN_MITER ? style.miter * 0.5 : 1.0) : 0;
         const int margin = reach >= 0 && reach < 200 ? (int)(reach * 256) + 512 : 1 << 20;
-        top = std::max(miny, -(1 << 24)) - margin;
-        bottom = std::min(maxy, 1 << 24) + margin;
-        top >>= 8;
-        bottom = (bottom >> 8) + 1;
+        area.x0 = (std::max(minx, -(1 << 24)) - margin) >> 8;
+        area.y0 = (std::max(miny, -(1 << 24)) - margin) >> 8;
+        area.x1 = ((std::min(maxx, 1 << 24) + margin) >> 8) + 1;
+        area.y1 = ((std::min(maxy, 1 << 24) + margin) >> 8) + 1;
         if (straight && (!stroke || !joins || (aligned && sharp))) {
             if (minx >= margin && miny >= margin && maxx <= W * 256 - margin && maxy <= H * 256 - margin) {
                 head |= 1 << 6;
