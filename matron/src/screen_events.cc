@@ -19,7 +19,7 @@
 #include "screen_events_pr.h"
 #include "screen_results.h"
 
-#define SCREEN_Q_SIZE 16384
+#define SCREEN_Q_SIZE 65536
 #define SCREEN_Q_MASK (SCREEN_Q_SIZE - 1)
 #define SCREEN_Q_WAKE 64
 #define SCREEN_BATCH_SIZE 64
