@@ -677,4 +677,89 @@ class shapes_t {
     }
 };
 
+struct frame_t {
+    area_t outer, inner;
+};
+
+class soft_t {
+  public:
+    template <typename Draw>
+    bool draw(const frame_t &f, teacher_t &teacher, uint32_t *data, uint32_t color, Draw &&by_cairo) {
+        if (!usable || (f.outer.x1 - f.outer.x0) * (int64_t)(f.outer.y1 - f.outer.y0) > MAX_AREA) {
+            return false;
+        }
+        if (checked < CHECKS) {
+            usable = (checked > 0 || learn(teacher)) && teacher.same(by_cairo, [&](uint32_t *d, uint32_t c) { render(f, d, c); });
+            if (!usable) {
+                return false;
+            }
+            ++checked;
+        }
+        render(f, data, color);
+        return true;
+    }
+
+  private:
+    static const int CHECKS = 24;
+    static const int SAMPLES = 16;
+    static const int MAX_AREA = 1024 * 65536;
+    bool usable = true;
+    int checked = 0;
+    uint32_t half = 0;
+
+    bool learn(teacher_t &teacher) {
+        for (const uint32_t h : {0x7f007fu, 0x800080u}) {
+            half = h;
+            bool same = true;
+            for (int i = 0; same && i < SAMPLES; ++i) {
+                const int x = 1000 + i * 1237, y = 900 + i * 379, w = 5000 + i * 181, d = 2600 + i * 157;
+                const bool stroke = i & 1;
+                const frame_t f = {{x - stroke * 128, y - stroke * 128, x + w + stroke * 128, y + d + stroke * 128},
+                                   {stroke * (x + 128), stroke * (y + 128), stroke * (x + w - 128), stroke * (y + d - 128)}};
+                same = teacher.same(
+                    [&](cairo_t *c) {
+                        cairo_set_antialias(c, CAIRO_ANTIALIAS_DEFAULT);
+                        cairo_set_line_width(c, 1);
+                        cairo_set_line_join(c, CAIRO_LINE_JOIN_MITER);
+                        cairo_set_miter_limit(c, 10);
+                        cairo_rectangle(c, x / 256.0, y / 256.0, w / 256.0, d / 256.0);
+                        if (stroke) {
+                            cairo_stroke(c);
+                        } else {
+                            cairo_fill(c);
+                        }
+                    },
+                    [&](uint32_t *data, uint32_t color) { render(f, data, color); });
+            }
+            if (same) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static int overlap(int from, int to, int at) {
+        return std::max(0, std::min(to, (at + 1) * 256) - std::max(from, at * 256));
+    }
+
+    void render(const frame_t &f, uint32_t *data, uint32_t color) const {
+        const int x0 = std::max(f.outer.x0 >> 8, 0), x1 = std::min((f.outer.x1 + 255) >> 8, W);
+        const int y0 = std::max(f.outer.y0 >> 8, 0), y1 = std::min((f.outer.y1 + 255) >> 8, H);
+        for (int y = y0; y < y1; ++y) {
+            const int oy = overlap(f.outer.y0, f.outer.y1, y), iy = overlap(f.inner.y0, f.inner.y1, y);
+            for (int x = x0; x < x1; ++x) {
+                const int area = overlap(f.outer.x0, f.outer.x1, x) * oy - overlap(f.inner.x0, f.inner.x1, x) * iy;
+                const uint32_t cover = (area >> 8) - (area >> 16);
+                if (cover == 255) {
+                    data[y * W + x] = color;
+                } else if (cover != 0) {
+                    uint32_t &p = data[y * W + x];
+                    const uint32_t src = mul_pixel(color, cover, half);
+                    p = p == 0 ? src : src + mul_pixel(p, 255 - cover, half);
+                }
+            }
+        }
+    }
+};
+
 }

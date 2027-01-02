@@ -115,6 +115,7 @@ static uint32_t level_pixels[16];
 static teacher_t teacher;
 static letters_t letters;
 static shapes_t shapes;
+static soft_t soft;
 
 static inline bool on_display(void) {
     return cr == cr_primary;
@@ -390,11 +391,76 @@ static bool stroke_line(void) {
     return blends() && blend_box(b);
 }
 
+static bool soft_frame(bool stroke, frame_t &f) {
+    const path_op_t &o = path.back();
+    if (!now.style.aa || path.size() > 2 || (path.size() == 2 && (path[0].type | 0x20) != 'm') ||
+        (stroke && (now.style.join != CAIRO_LINE_JOIN_MITER || now.style.miter < 1.5 || now.style.line_width < 0.25 ||
+                    now.style.cap == CAIRO_LINE_CAP_ROUND))) {
+        return false;
+    }
+    const int half = to_fixed(now.style.line_width * 0.5);
+    if (o.type == 'r') {
+        const int x = to_fixed(o.a[0] + now.tx), y = to_fixed(o.a[1] + now.ty), w = to_fixed(o.a[2]), h = to_fixed(o.a[3]);
+        if (w <= 0 || h <= 0) {
+            return false;
+        }
+        f.outer = {x, y, x + w, y + h};
+        f.inner = {0, 0, 0, 0};
+        if (stroke) {
+            f.outer = {x - half, y - half, x + w + half, y + h + half};
+            if (w > 2 * half && h > 2 * half) {
+                f.inner = {x + half, y + half, x + w - half, y + h - half};
+            }
+        }
+        return true;
+    }
+    if (!stroke || path.size() != 2 || (o.type | 0x20) != 'l') {
+        return false;
+    }
+    const int xa = at_x, ya = at_y;
+    const int xb = o.type == 'l' ? to_fixed(o.a[0] + now.tx) : xa + to_fixed(o.a[0]);
+    const int yb = o.type == 'l' ? to_fixed(o.a[1] + now.ty) : ya + to_fixed(o.a[1]);
+    if ((xa == xb) == (ya == yb)) {
+        return false;
+    }
+    const int cap = now.style.cap == CAIRO_LINE_CAP_SQUARE ? half : 0;
+    const int dx = xa == xb ? half : cap, dy = xa == xb ? cap : half;
+    f.outer = {std::min(xa, xb) - dx, std::min(ya, yb) - dy, std::max(xa, xb) + dx, std::max(ya, yb) + dy};
+    f.inner = {0, 0, 0, 0};
+    return true;
+}
+
+static void set_style(cairo_t *c, bool stroke) {
+    cairo_set_antialias(c, now.style.aa ? CAIRO_ANTIALIAS_DEFAULT : CAIRO_ANTIALIAS_NONE);
+    cairo_set_line_width(c, now.style.line_width);
+    cairo_set_line_cap(c, (cairo_line_cap_t)now.style.cap);
+    cairo_set_line_join(c, (cairo_line_join_t)now.style.join);
+    cairo_set_miter_limit(c, now.style.miter);
+}
+
+static bool draw_soft(bool stroke) {
+    frame_t f;
+    if (!soft_frame(stroke, f)) {
+        return false;
+    }
+    return soft.draw(f, teacher, use_pixels(), level_pixels[now.level], [&](cairo_t *c) {
+        set_style(c, stroke);
+        cairo_translate(c, now.tx, now.ty);
+        replay(c, path);
+        if (stroke) {
+            cairo_stroke(c);
+        } else {
+            cairo_fill(c);
+        }
+        cairo_identity_matrix(c);
+    });
+}
+
 static bool draw_shape(bool stroke) {
     if (now.op != CAIRO_OPERATOR_OVER || !settled()) {
         return false;
     }
-    return path.empty() ||
+    return path.empty() || draw_soft(stroke) ||
            shapes.draw(path, stroke, now.style, (int)now.tx, (int)now.ty, teacher, use_pixels(), level_pixels[now.level]);
 }
 
