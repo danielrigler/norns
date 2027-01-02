@@ -14,6 +14,8 @@ compared to monome main:
 - softcut: loading more audio than fits no longer writes past the end of the buffer
 - softcut: reading past the end of a file gives silence instead of leftover audio
 - softcut: recording without playback no longer sends undefined values to the output filter
+- softcut: a voice that runs past the very end of the buffer no longer sounds distorted
+- a full screen of single pixels, like the noise in uhf, no longer overflows the queue of drawing commands. before, a white flash was shown and the picture was lost
 - images: freeing an image that is still being drawn is safe
 - screenshots wait until the drawing is finished
 - one `screen.restore()` too many no longer stops all drawing until the next restart
@@ -23,7 +25,7 @@ compared to monome main:
 - clocks: cancelling a clock just when it is due no longer causes an error
 
 **audio optimizations**
-- softcut works in blocks instead of single samples: playback, recording, crossfades, speed changes and filters. finished level and rate changes, stopped heads and unused filters are skipped
+- softcut works in blocks instead of single samples: playback, recording, crossfades, speed changes and filters, stopped and very slow tapes too. finished level and rate changes, stopped heads and unused filters are skipped
 - reverb rewritten to work in blocks, it sleeps while there is nothing to hear
 - compressor rewritten to work in blocks, it calculates only while it reduces the level
 - mixer skips silent inputs, unchanged levels and needless copies
@@ -34,14 +36,17 @@ compared to monome main:
 
 **screen optimizations**
 - frames are shown as soon as the script has finished drawing instead of at the next tick. half-finished frames, from more than one `screen.update()` in a redraw, are not shown
-- only the changed rows are sent, unchanged frames are skipped, the display sleeps until there is something new
-- drawing calls go directly to the screen code in batches. rectangles, straight lines and blend modes are drawn without cairo
-- letters and small shapes are remembered and copied instead of being drawn again. each one is first compared with what cairo draws, pixel by pixel, and cairo keeps drawing where they would differ
+- only the changed rows are sent, the display sleeps until there is something new
+- a frame with the same drawing calls as the one before is dropped without waking the drawing thread
+- drawing calls are written directly into the queue of the drawing thread and handed over in batches
+- rectangles (filled, outlined, smooth), straight lines and blend modes are drawn without cairo
+- letters and small shapes are remembered and copied instead of being drawn again, even if they repeat within one frame. each one is first compared with what cairo draws, pixel by pixel, and cairo keeps drawing where they would differ
 - text sizes are remembered instead of waiting for the screen each time
 
 **script optimizations**
 - lua 5.3.6 is built in and tuned for the cpu: faster numbers, tables, comparisons and strings
 - the main loop of lua is reworked: faster loops, function calls, `pairs`, `ipairs`, `table.insert` and `table.remove`
+- names of fields, methods and global variables are found by direct instructions with a precalculated hash
 - the global variables and functions of a script are found without a function call
 - engine commands and osc messages are sent with less work, osc destinations given as ip address stay open
 - lua garbage is collected while norns has nothing else to do
@@ -50,7 +55,7 @@ compared to monome main:
 
 **input, clock and system optimizations**
 - encoders and keys no longer start a new screensaver thread on every step
-- clock events fire closer to their due time
+- clock events fire closer to their due time and wake the clock thread only once
 - grid and arc leds are sent only when they change
 - midi and crow clock outputs run only when they are switched on
 - level meters and tape positions are sent only when they change
@@ -65,18 +70,21 @@ compared to monome main:
 | | cpu work compared to v3.0.2 |
 |---|---|
 | the whole norns program, no script running | -88%, -86% with a signal at the input |
-| the same with awake / orca / dreamsequence | -82% / -63% / -82% |
-| the same with graintopia / twins | -70% / -55% |
+| the same with awake / dreamsequence / less-concepts | -85% / -86% / -91% |
+| the same with fall / otis / uhf | -87% / -89% / -92% |
+| the same with graintopia / orca / arcologies | -76% / -76% / -75% |
+| the same with flora / twins | -71% / -59% |
 | softcut, 6 voices playing | -97% |
 | softcut, 6 voices playing and recording | -95% |
-| softcut, 6 voices with changing speeds | -84% |
+| softcut, 6 voices with different speeds / changing speeds | -92% / -87% |
+| softcut, 6 voices with stopped tape | -95% |
 | mixer with reverb | -83% |
 | mixer with compressor | -73% |
-| encoder step, the part norns does | -81% |
-| key press, the part norns does | -86% |
-| drawing calls | -64 to -84% |
-| `params:get` and `params:set` | -60% |
-| 16 scripts from the community, everything they do per frame | -31 to -65% |
+| encoder step, the part norns does | -83% |
+| key press, the part norns does | -88% |
+| drawing calls | -71 to -83% |
+| `params:get` and `params:set` | -55% / -52% |
+| 17 scripts from the community, everything they do per frame | -36 to -67% |
 
 wakeups while idle: about 2270 per second before, 850 now, 740 of them come from jack. all of this was counted against v3.0.2 on an emulated arm cpu (cpu work = instructions), not on a real norns. the sound engines of the scripts run in supercollider, a separate program. they are not part of these numbers and need as much cpu as before.
 
