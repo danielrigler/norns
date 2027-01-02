@@ -353,9 +353,43 @@ static bool fill_rects(void) {
     return true;
 }
 
+static bool square_strokes(void) {
+    return now.style.cap != CAIRO_LINE_CAP_ROUND && now.style.join == CAIRO_LINE_JOIN_MITER && now.style.miter >= 1.5 &&
+           now.style.line_width >= 0.25;
+}
+
+static bool stroke_rects(void) {
+    if (path.empty() || now.style.aa || !settled() || !square_strokes() || !replaces()) {
+        return false;
+    }
+    for (const path_op_t &o : path) {
+        if (o.type != 'm' && (o.type != 'r' || to_fixed(o.a[2]) <= 0 || to_fixed(o.a[3]) <= 0)) {
+            return false;
+        }
+    }
+    const int half = to_fixed(now.style.line_width * 0.5);
+    for (const path_op_t &o : path) {
+        if (o.type != 'r') {
+            continue;
+        }
+        const int x = to_fixed(o.a[0] + now.tx), y = to_fixed(o.a[1] + now.ty), w = to_fixed(o.a[2]), h = to_fixed(o.a[3]);
+        const box_t out = box(x - half, y - half, x + w + half, y + h + half);
+        if (w <= 2 * half || h <= 2 * half) {
+            fill_box(out);
+            continue;
+        }
+        const box_t in = box(x + half, y + half, x + w - half, y + h - half);
+        fill_box({out.x0, out.y0, out.x1, in.y0});
+        fill_box({out.x0, in.y0, in.x0, in.y1});
+        fill_box({in.x1, in.y0, out.x1, in.y1});
+        fill_box({out.x0, in.y1, out.x1, out.y1});
+    }
+    return true;
+}
+
 static bool stroke_line(void) {
     if (path.size() != 2 || now.style.aa || !settled() || (path[0].type | 0x20) != 'm' || (path[1].type | 0x20) != 'l' ||
-        now.style.cap == CAIRO_LINE_CAP_ROUND || now.style.join != CAIRO_LINE_JOIN_MITER || now.style.miter < 1.5 || now.style.line_width < 0.25) {
+        !square_strokes()) {
         return false;
     }
     int xa = at_x, ya = at_y;
@@ -394,8 +428,7 @@ static bool stroke_line(void) {
 static bool soft_frame(bool stroke, frame_t &f) {
     const path_op_t &o = path.back();
     if (!now.style.aa || path.size() > 2 || (path.size() == 2 && (path[0].type | 0x20) != 'm') ||
-        (stroke && (now.style.join != CAIRO_LINE_JOIN_MITER || now.style.miter < 1.5 || now.style.line_width < 0.25 ||
-                    now.style.cap == CAIRO_LINE_CAP_ROUND))) {
+        (stroke && !square_strokes())) {
         return false;
     }
     const int half = to_fixed(now.style.line_width * 0.5);
@@ -1080,7 +1113,7 @@ void screen_stroke(void) {
         cairo_stroke(cr);
         return;
     }
-    if (!stroke_line() && !draw_shape(true)) {
+    if (!stroke_line() && !stroke_rects() && !draw_shape(true)) {
         use_cairo();
         cairo_stroke(cr);
     }
