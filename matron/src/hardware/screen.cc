@@ -747,6 +747,39 @@ void screen_update(void) {
     ssd1322_update(surface, surface_may_have_color);
 }
 
+static bool same_settings(const settings_t &a, const settings_t &b) {
+    return a.style.aa == b.style.aa && a.style.line_width == b.style.line_width && a.style.cap == b.style.cap &&
+           a.style.join == b.style.join && a.style.miter == b.style.miter && a.level == b.level && a.face == b.face &&
+           a.size == b.size && a.op == b.op && a.tx == b.tx && a.ty == b.ty && a.plain == b.plain;
+}
+
+static bool same_path_op(const path_op_t &a, const path_op_t &b) {
+    return a.type == b.type && a.whole == b.whole && std::equal(a.a, a.a + 6, b.a);
+}
+
+bool screen_settled(void) {
+    static settings_t last;
+    static std::vector<settings_t> last_saved;
+    static std::vector<path_op_t> last_path;
+    static int last_x, last_y;
+    const bool simple = on_display() && !path_open && now.plain && saved_in_cairo == 0 && path.size() <= 4 &&
+                        saved.size() <= 4 && cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+    const bool same = simple && last_x == at_x && last_y == at_y && same_settings(now, last) &&
+                      saved.size() == last_saved.size() && path.size() == last_path.size() &&
+                      std::equal(saved.begin(), saved.end(), last_saved.begin(), same_settings) &&
+                      std::equal(path.begin(), path.end(), last_path.begin(), same_path_op);
+    last = now;
+    last_x = at_x;
+    last_y = at_y;
+    if (simple) {
+        last_saved = saved;
+        last_path = path;
+    } else {
+        last_path.assign(5, {'x', false, {}});
+    }
+    return same;
+}
+
 void screen_present(void) {
 #ifndef NORNS_DESKTOP
     ssd1322_present();

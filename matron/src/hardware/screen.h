@@ -14,6 +14,7 @@ extern void screen_deinit(void);
 
 extern void screen_update(void);
 extern void screen_present(void);
+extern bool screen_settled(void);
 extern void screen_set_refresh(bool wanted);
 extern void screen_save(void);
 extern void screen_restore(void);

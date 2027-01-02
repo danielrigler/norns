@@ -98,6 +98,8 @@ union screen_event_payload {
     struct se_buf b;
     struct se_buf_doubles bd;
     struct se_buf_ints bi;
+    uint32_t words[12];
+    char text[48];
 };
 
 struct screen_event_data {
