@@ -12,7 +12,9 @@
 
 #include <stddef.h>
 
+#include "lobject.h"
 #include "lopcodes.h"
+#include "lstate.h"
 
 
 /* ORDER OP */
@@ -122,3 +124,60 @@ LUAI_DDEF const lu_byte luaP_opmodes[NUM_OPCODES] = {
  ,opmode(0, 0, OpArgU, OpArgU, iAx)		/* OP_EXTRAARG */
 };
 
+
+static int shortkey (Proto *f, int rk) {
+  TValue *k;
+  if (!ISK(rk)) return 0;
+  k = &f->k[INDEXK(rk)];
+  if (!ttisshrstring(k)) return 0;
+#if UINTPTR_MAX == 0xffffffffu
+  val_(k).key.hash = tsvalue(k)->hash;
+#endif
+  return 1;
+}
+
+
+void luaP_specialize (Proto *f) {
+  int pc;
+  for (pc = 0; pc < f->sizecode; pc++) {
+    Instruction *i = &f->code[pc];
+    switch (GET_OPCODE(*i)) {
+      case OP_GETTABUP:
+        if (shortkey(f, GETARG_C(*i))) SET_OPCODE(*i, OP_GETTABUP_S);
+        break;
+      case OP_GETTABLE:
+        if (shortkey(f, GETARG_C(*i))) SET_OPCODE(*i, OP_GETTABLE_S);
+        break;
+      case OP_SETTABLE:
+        if (shortkey(f, GETARG_B(*i))) SET_OPCODE(*i, OP_SETTABLE_S);
+        break;
+      case OP_SELF:
+        if (shortkey(f, GETARG_C(*i))) SET_OPCODE(*i, OP_SELF_S);
+        break;
+      case OP_EQ:
+        if (shortkey(f, GETARG_C(*i))) SET_OPCODE(*i, OP_EQ_S);
+        break;
+      case OP_JMP:
+        if (GETARG_A(*i) == 0)
+          *i = (cast(Instruction, GETARG_sBx(*i)) << SIZE_OP) | OP_JMP_S;
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+
+Instruction luaP_plain (Instruction i) {
+  switch (cast(int, GET_OPCODE(i))) {
+    case OP_GETTABUP_S: SET_OPCODE(i, OP_GETTABUP); break;
+    case OP_GETTABLE_S: SET_OPCODE(i, OP_GETTABLE); break;
+    case OP_SETTABLE_S: SET_OPCODE(i, OP_SETTABLE); break;
+    case OP_SELF_S: SET_OPCODE(i, OP_SELF); break;
+    case OP_EQ_S: SET_OPCODE(i, OP_EQ); break;
+    case OP_JMP_S:
+      return CREATE_ABx(OP_JMP, 0, cast(unsigned int, GETARG_J(i) + MAXARG_sBx));
+    default: break;
+  }
+  return i;
+}

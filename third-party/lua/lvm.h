@@ -61,8 +61,16 @@
 #endif
 
 
-static inline const TValue *luaV_getshortstr (Table *t, const TString *key) {
-  Node *n = gnode(t, key->hash & ~(~0u << t->lsizenode));
+#if UINTPTR_MAX == 0xffffffffu
+#define keyhash(k)	(val_(k).key.hash)
+#else
+#define keyhash(k)	(tsvalue(k)->hash)
+#endif
+
+
+static inline const TValue *luaV_getfield (const Table *t, const TString *key,
+                                           unsigned int hash) {
+  const Node *n = gnode(t, hash & t->mask);
   while (l_unlikely(!(ttisshrstring(gkey(n)) && tsvalue(gkey(n)) == key))) {
     int nx = gnext(n);
     if (nx == 0)
@@ -70,6 +78,11 @@ static inline const TValue *luaV_getshortstr (Table *t, const TString *key) {
     n += nx;
   }
   return gval(n);
+}
+
+
+static inline const TValue *luaV_getshortstr (Table *t, const TString *key) {
+  return luaV_getfield(t, key, key->hash);
 }
 
 

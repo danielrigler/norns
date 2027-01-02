@@ -55,7 +55,7 @@
 #define MAXHBITS	(MAXABITS - 1)
 
 
-#define hashpow2(t,n)		(gnode(t, lmod((n), sizenode(t))))
+#define hashpow2(t,n)		(gnode(t, (n) & (t)->mask))
 
 #define hashstr(t,str)		hashpow2(t, (str)->hash)
 #define hashboolean(t,p)	hashpow2(t, p)
@@ -322,6 +322,7 @@ static void setnodevector (lua_State *L, Table *t, unsigned int size) {
   if (size == 0) {  /* no elements to hash part? */
     t->node = cast(Node *, dummynode);  /* use common 'dummynode' */
     t->lsizenode = 0;
+    t->mask = 0;
     t->lastfree = NULL;  /* signal that it is using dummy node */
   }
   else {
@@ -338,6 +339,7 @@ static void setnodevector (lua_State *L, Table *t, unsigned int size) {
       setnilvalue(gval(n));
     }
     t->lsizenode = cast_byte(lsize);
+    t->mask = size - 1;
     t->lastfree = gnode(t, size);  /* all positions are free */
   }
 }

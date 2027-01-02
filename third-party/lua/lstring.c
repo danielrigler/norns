@@ -161,6 +161,19 @@ void luaS_remove (lua_State *L, TString *ts) {
 }
 
 
+static inline int samechars (const char *a, const char *b, size_t l) {
+  for (; l >= 4; l -= 4, a += 4, b += 4) {
+    unsigned int x, y;
+    memcpy(&x, a, 4);
+    memcpy(&y, b, 4);
+    if (x != y) return 0;
+  }
+  while (l-- > 0)
+    if (*a++ != *b++) return 0;
+  return 1;
+}
+
+
 /*
 ** checks whether short string exists and reuses it or creates a new one
 */
@@ -171,8 +184,7 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   TString **list = &g->strt.hash[lmod(h, g->strt.size)];
   lua_assert(str != NULL);  /* otherwise 'memcmp'/'memcpy' are undefined */
   for (ts = *list; ts != NULL; ts = ts->u.hnext) {
-    if (l == ts->shrlen &&
-        (memcmp(str, getstr(ts), l * sizeof(char)) == 0)) {
+    if (h == ts->hash && l == ts->shrlen && samechars(str, getstr(ts), l)) {
       /* found! */
       if (isdead(g, ts))  /* dead (but not collected yet)? */
         changewhite(ts);  /* resurrect it */

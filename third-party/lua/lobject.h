@@ -10,6 +10,7 @@
 
 
 #include <stdarg.h>
+#include <stdint.h>
 
 
 #include "llimits.h"
@@ -104,6 +105,9 @@ typedef union Value {
   lua_CFunction f; /* light C functions */
   lua_Integer i;   /* integer numbers */
   lua_Number n;    /* float numbers */
+#if UINTPTR_MAX == 0xffffffffu
+  struct { GCObject *gc; unsigned int hash; } key;  /* short strings in 'k' */
+#endif
 } Value;
 
 
@@ -501,6 +505,7 @@ typedef struct Table {
   unsigned int sizearray;  /* size of 'array' array */
   TValue *array;  /* array part */
   Node *node;
+  unsigned int mask;  /* sizenode - 1 */
   Node *lastfree;  /* any free position is before this position */
   struct Table *metatable;
   GCObject *gclist;

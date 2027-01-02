@@ -676,7 +676,8 @@ static void pushclosure (lua_State *L, Proto *p, UpVal **encup, StkId base,
 void luaV_finishOp (lua_State *L) {
   CallInfo *ci = L->ci;
   StkId base = ci->u.l.base;
-  Instruction inst = *(ci->u.l.savedpc - 1);  /* interrupted instruction */
+  /* interrupted instruction */
+  Instruction inst = luaP_plain(*(ci->u.l.savedpc - 1));
   OpCode op = GET_OPCODE(inst);
   switch (op) {  /* finish its execution */
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_IDIV:
@@ -695,7 +696,7 @@ void luaV_finishOp (lua_State *L) {
         ci->callstatus ^= CIST_LEQ;  /* clear mark */
         res = !res;  /* negate result */
       }
-      lua_assert(GET_OPCODE(*ci->u.l.savedpc) == OP_JMP);
+      lua_assert(GET_OPCODE(luaP_plain(*ci->u.l.savedpc)) == OP_JMP);
       if (res != GETARG_A(inst))  /* condition failed? */
         ci->u.l.savedpc++;  /* skip jump instruction */
       break;
@@ -765,7 +766,13 @@ void luaV_finishOp (lua_State *L) {
     if (a < 0) updatehook(); }
 
 /* for test instructions, execute the jump instruction that follows it */
-#define donextjump()	{ i = *pc; dojump(i, 1); }
+#define donextjump() \
+  { i = *pc; \
+    if (l_likely(cast(int, GET_OPCODE(i)) == OP_JMP_S)) { \
+      int d = GETARG_J(i); \
+      pc += d + 1; \
+      if (d < 0) updatehook(); } \
+    else dojump(i, 1); }
 
 
 #define savepc()	(L->ci->u.l.savedpc = pc)
@@ -878,6 +885,37 @@ static l_noinline void forprep (lua_State *L, StkId init) {
 }
 
 
+/*
+** Value of a field that is not in the table itself but in the table that
+** is its '__index' (script globals, methods of a class). NULL for all
+** other cases, which 'luaV_finishget' handles.
+*/
+static const TValue *inherited (lua_State *L, const Table *h,
+                                const TValue *k) {
+  Table *mt = h->metatable;
+  const TValue *tm;
+  const TValue *slot;
+  if (mt == NULL || (mt->flags & (1u << TM_INDEX))) return NULL;
+  tm = luaV_getshortstr(mt, G(L)->tmname[TM_INDEX]);
+  if (!ttistable(tm)) return NULL;
+  slot = luaV_getfield(hvalue(tm), tsvalue(k), keyhash(k));
+  return ttisnil(slot) ? NULL : slot;
+}
+
+
+/* get field with a short string constant as key */
+#define getfieldProtected(L,t,k,v) { \
+  const TValue *slot = NULL; \
+  if (l_likely(ttistable(t))) { \
+    const Table *h = hvalue(t); \
+    slot = luaV_getfield(h, tsvalue(k), keyhash(k)); \
+    if (l_likely(!ttisnil(slot))) { setobj2s(L, v, slot); vmbreak; } \
+    { const TValue *up = inherited(L, h, k); \
+      if (up != NULL) { setobj2s(L, v, up); vmbreak; } } \
+  } \
+  Protect(luaV_finishget(L, t, k, v, slot)); }
+
+
 #define arith(iop,fop,tm) { \
   const TValue *rb = RKB(i); \
   const TValue *rc = RKC(i); \
@@ -898,7 +936,7 @@ static l_noinline void forprep (lua_State *L, StkId init) {
 
 
 void luaV_execute (lua_State *L) {
-  static const void *const optab[NUM_OPCODES] = {
+  static const void *const optab[NUM_VMOPS] = {
     &&L_OP_MOVE, &&L_OP_LOADK, &&L_OP_LOADKX, &&L_OP_LOADBOOL,
     &&L_OP_LOADNIL, &&L_OP_GETUPVAL, &&L_OP_GETTABUP, &&L_OP_GETTABLE,
     &&L_OP_SETTABUP, &&L_OP_SETUPVAL, &&L_OP_SETTABLE, &&L_OP_NEWTABLE,
@@ -911,9 +949,11 @@ void luaV_execute (lua_State *L) {
     &&L_OP_CALL, &&L_OP_TAILCALL, &&L_OP_RETURN, &&L_OP_FORLOOP,
     &&L_OP_FORPREP, &&L_OP_TFORCALL, &&L_OP_TFORLOOP, &&L_OP_SETLIST,
     &&L_OP_CLOSURE, &&L_OP_VARARG, &&L_OP_EXTRAARG,
+    &&L_OP_GETTABUP_S, &&L_OP_GETTABLE_S, &&L_OP_SETTABLE_S,
+    &&L_OP_SELF_S, &&L_OP_EQ_S, &&L_OP_JMP_S,
   };
-  static const void *const hooktab[NUM_OPCODES] = {
-    [0 ... NUM_OPCODES - 1] = &&l_hook
+  static const void *const hooktab[NUM_VMOPS] = {
+    [0 ... NUM_VMOPS - 1] = &&l_hook
   };
   LClosure *cl;
   TValue *kx;
@@ -986,7 +1026,67 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_GETTABLE) {
         StkId rb = RB(i);
         TValue *rc = RKC(i);
-        gettableProtected(L, rb, rc, ra);
+        const TValue *slot = NULL;
+        if (l_likely(ttistable(rb))) {
+          Table *h = hvalue(rb);
+          if (ttisinteger(rc)) {
+            const lua_Integer n = ivalue(rc);
+            if (l_likely((n >> 32) == 0 &&
+                         cast(unsigned int, n) - 1u < h->sizearray))
+              slot = &h->array[cast(unsigned int, n) - 1];
+            else
+              slot = luaH_getint(h, n);
+          }
+          else
+            slot = luaV_rawget(h, rc);
+          if (l_likely(!ttisnil(slot))) { setobj2s(L, ra, slot); vmbreak; }
+        }
+        Protect(luaV_finishget(L, rb, rc, ra, slot));
+        vmbreak;
+      }
+      vmcase(OP_GETTABUP_S) {
+        TValue *upval = cl->upvals[GETARG_B(i)]->v;
+        TValue *k = kx + GETARG_C(i);
+        getfieldProtected(L, upval, k, ra);
+        vmbreak;
+      }
+      vmcase(OP_GETTABLE_S) {
+        StkId rb = base + GETARG_B(i);
+        TValue *k = kx + GETARG_C(i);
+        getfieldProtected(L, rb, k, ra);
+        vmbreak;
+      }
+      vmcase(OP_SELF_S) {
+        StkId rb = base + GETARG_B(i);
+        TValue *k = kx + GETARG_C(i);
+        setobjs2s(L, ra + 1, rb);
+        getfieldProtected(L, rb, k, ra);
+        vmbreak;
+      }
+      vmcase(OP_SETTABLE_S) {
+        TValue *k = kx + GETARG_B(i);
+        TValue *rc = (ISK(GETARG_C(i)) ? kx : base) + GETARG_C(i);
+        const TValue *slot = NULL;
+        if (l_likely(ttistable(ra))) {
+          Table *h = hvalue(ra);
+          slot = luaV_getfield(h, tsvalue(k), keyhash(k));
+          if (l_likely(!ttisnil(slot))) {
+            luaC_barrierback(L, h, rc);
+            setobj2t(L, cast(TValue *, slot), rc);
+            vmbreak;
+          }
+        }
+        Protect(luaV_finishset(L, ra, k, rc, slot));
+        vmbreak;
+      }
+      vmcase(OP_EQ_S) {
+        const TValue *rb = (ISK(GETARG_B(i)) ? kx : base) + GETARG_B(i);
+        const int res = ttisshrstring(rb) &&
+                        tsvalue(rb) == tsvalue(kx + GETARG_C(i));
+        if (res != GETARG_A(i))
+          pc++;
+        else
+          donextjump();
         vmbreak;
       }
       vmcase(OP_SETTABUP) {
@@ -1158,6 +1258,12 @@ void luaV_execute (lua_State *L) {
         setobjs2s(L, ra, rb);
         checkGC(L, (ra >= rb ? ra + 1 : rb));
         L->top = L->ci->top;  /* restore top */
+        vmbreak;
+      }
+      vmcase(OP_JMP_S) {
+        int d = GETARG_J(i);
+        pc += d;
+        if (d < 0) updatehook();
         vmbreak;
       }
       vmcase(OP_JMP) {
