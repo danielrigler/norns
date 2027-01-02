@@ -35,7 +35,6 @@
 #define MAXTAGLOOP	2000
 
 
-
 /*
 ** 'l_intfitsf' checks whether a given integer can be converted to a
 ** float without rounding. Used in comparisons. Left undefined if
@@ -62,7 +61,6 @@
 #endif
 
 #endif
-
 
 
 /*
@@ -732,8 +730,6 @@ void luaV_finishOp (lua_State *L) {
 }
 
 
-
-
 /*
 ** {==================================================================
 ** Function 'luaV_execute': main interpreter loop
@@ -885,11 +881,6 @@ static l_noinline void forprep (lua_State *L, StkId init) {
 }
 
 
-/*
-** Value of a field that is not in the table itself but in the table that
-** is its '__index' (script globals, methods of a class). NULL for all
-** other cases, which 'luaV_finishget' handles.
-*/
 static const TValue *inherited (lua_State *L, const Table *h,
                                 const TValue *k) {
   Table *mt = h->metatable;
@@ -903,7 +894,6 @@ static const TValue *inherited (lua_State *L, const Table *h,
 }
 
 
-/* get field with a short string constant as key */
 #define getfieldProtected(L,t,k,v) { \
   const TValue *slot = NULL; \
   if (l_likely(ttistable(t))) { \

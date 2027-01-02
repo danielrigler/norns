@@ -106,7 +106,7 @@ typedef union Value {
   lua_Integer i;   /* integer numbers */
   lua_Number n;    /* float numbers */
 #if UINTPTR_MAX == 0xffffffffu
-  struct { GCObject *gc; unsigned int hash; } key;  /* short strings in 'k' */
+  struct { GCObject *gc; unsigned int hash; } key;
 #endif
 } Value;
 
@@ -505,7 +505,7 @@ typedef struct Table {
   unsigned int sizearray;  /* size of 'array' array */
   TValue *array;  /* array part */
   Node *node;
-  unsigned int mask;  /* sizenode - 1 */
+  unsigned int mask;
   Node *lastfree;  /* any free position is before this position */
   struct Table *metatable;
   GCObject *gclist;

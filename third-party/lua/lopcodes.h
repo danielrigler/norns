@@ -236,14 +236,13 @@ OP_EXTRAARG/*	Ax	extra (larger) argument for previous opcode	*/
 
 #define NUM_OPCODES	(cast(int, OP_EXTRAARG) + 1)
 
-/* same instructions with a short string constant as key (or as C in EQ) */
 enum {
   OP_GETTABUP_S = OP_EXTRAARG + 1,
   OP_GETTABLE_S,
   OP_SETTABLE_S,
   OP_SELF_S,
   OP_EQ_S,
-  OP_JMP_S,  /* jump without upvalues to close, distance in the upper bits */
+  OP_JMP_S,
   NUM_VMOPS
 };
 
@@ -252,7 +251,6 @@ enum {
 struct Proto;
 LUAI_FUNC void luaP_specialize (struct Proto *f);
 LUAI_FUNC Instruction luaP_plain (Instruction i);
-
 
 
 /*===========================================================================

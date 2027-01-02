@@ -139,7 +139,6 @@ static inline const TValue *luaV_rawget (Table *t, const TValue *key) {
     luaV_finishset(L,t,k,v,slot); }
 
 
-
 LUAI_FUNC int luaB_next (lua_State *L);
 LUAI_FUNC int luaB_ipairsaux (lua_State *L);
 
